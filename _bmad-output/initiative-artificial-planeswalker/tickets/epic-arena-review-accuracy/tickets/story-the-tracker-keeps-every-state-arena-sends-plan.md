@@ -3,7 +3,7 @@ title: "The tracker keeps every state Arena sends"
 type: 'bugfix'
 ticket: 1
 created: '2026-12-03'
-status: review
+status: done
 baseline_revision: '5e6aad0f69e57ea39e73e7a4ebf4b5bc526995b5'
 route: 'full'
 route_source: 'auto'
