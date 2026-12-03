@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the result used to show no life at all for a player who had just lost.
 - **A cast taken back with Arena's undo leaves no event.** The events of the states an
   undo rolls back are dropped, so a cancelled cast no longer reads as cast.
+- **A cleanup discard is labelled with the turn it happened in.** Arena reports the end
+  of one turn and the start of the next in one message; the events before the turn
+  starts used to take the new turn's number and read before "turn begins".
+- **Sacrificed tokens, tokens that die, and cards returned to a hidden hand are named.**
+  A card changes id when it moves, and when the new object is one this player is not
+  shown, the event used to read "a card"; it now takes the name the card had before
+  the move. A card that was hidden before it moved, such as a draw, stays hidden.
 
 ## [0.8.0] - 2026-11-28
 
