@@ -37,8 +37,8 @@ def read(tmp_path: Path, card_database: Path) -> Callable[..., GameStateResult]:
     return _read
 
 
-def opening_state(seat: int = 2, **overrides: Any) -> dict[str, Any]:
-    """A full state, mid-game, seen from ``seat`` (2 by default).
+def opening_state(seat: int = 2, game_state_id: int = 1, **overrides: Any) -> dict[str, Any]:
+    """A full state, mid-game, seen from ``seat`` (2 by default), numbered ``game_state_id``.
 
     Seat 2 holds Giant Growth and Grizzly Bears, and controls three Forests (two tapped), a
     Grizzly Bears with a +1/+1 counter carrying a Bonesplitter, and a commander in the command
@@ -81,7 +81,7 @@ def opening_state(seat: int = 2, **overrides: Any) -> dict[str, Any]:
         ],
     }
     fields.update(overrides)
-    return a.game_state(1, seat, full=True, **fields)
+    return a.game_state(game_state_id, seat, full=True, **fields)
 
 
 @pytest.fixture

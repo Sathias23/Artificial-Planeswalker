@@ -115,11 +115,16 @@ def turn(number: int, active: int, phase: str = "Main1", **extra: Any) -> dict[s
 
 
 def game_state(
-    game_state_id: int, seat: int, *, full: bool = False, **fields: Any
+    game_state_id: int, seat: int, *, full: bool = False, queued: bool = False, **fields: Any
 ) -> dict[str, Any]:
-    """A game-state message addressed to ``seat``; ``fields`` are the state's own keys."""
+    """A game-state message addressed to ``seat``; ``fields`` are the state's own keys.
+
+    ``queued`` sends it the way the client logs a state it held back and delivered late
+    (``QueuedGameStateMessage``): the same body under a different message type.
+    """
+    message_type = "QueuedGameStateMessage" if queued else "GameStateMessage"
     return {
-        "type": "GREMessageType_GameStateMessage",
+        "type": f"GREMessageType_{message_type}",
         "systemSeatIds": [seat],
         "gameStateId": game_state_id,
         "gameStateMessage": {

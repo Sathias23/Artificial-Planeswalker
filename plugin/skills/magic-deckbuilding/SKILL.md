@@ -355,7 +355,7 @@ server (id `arena-game-state`) with that one read-only tool.
 
 | Tool | Key params | `status` values (payload on `ok`) |
 |------|-----------|-----------------------------------|
-| `read_game_state` | `recent_events=50` (0–500), `include_card_text=False` | `ok` (`you`, `opponent`, `turn`, `stack`, `pending_decision`, `recent_events`, `earlier_events`; `in_progress` false + `result` once the game is over) · `no_game` · `detailed_logs_disabled` · `log_not_found` · `error` |
+| `read_game_state` | `recent_events=50` (0–500), `include_card_text=False` | `ok` (`you`, `opponent`, `turn`, `stack`, `pending_decision`, `recent_events`, `earlier_events`; `in_progress` false + `result` once the game is over) · `no_game` · `detailed_logs_disabled` · `log_not_found` · `error`; every status carries `server_version` |
 
 - Call it again for every new question: it reads the current state each time and remembers nothing.
 - `recent_events` lists the latest 50 events by default. `earlier_events: N` in the result means N
@@ -368,6 +368,8 @@ server (id `arena-game-state`) with that one read-only tool.
   side or state, or only one of them is pointed at). Drop the `#N` before passing the name to a
   card tool.
 - The opponent's hand and both libraries are counts only. Never guess at hidden cards as fact.
+- When the user says a review looks wrong (a missing cast, a wrong turn), quote the result's
+  `server_version` alongside what looked wrong, so the report names the build that produced it.
 - Set `include_card_text=true` on the first call of a game or when a card is unfamiliar; card
   names also work with `lookup_card_by_name`.
 - `pending_decision.actions[].affordable` is true when Arena can pay for the play right now.

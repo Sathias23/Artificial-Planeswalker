@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Every `read_game_state` result names the build that produced it.** The new
+  `server_version` field rides on every status, `no_game` and `error` included, so a
+  report of a review that looks wrong says which plugin version wrote it.
+
+### Fixed
+
+- **Arena reviews no longer lose casts and abilities.** The tracker now applies the
+  game states Arena logs late as queued messages; it used to drop them whole, so a
+  spell could resolve in a review with no cast, and an ability could go missing.
+- **A player at 0 life reads as 0.** Arena leaves a zero life total out of the log, and
+  the result used to show no life at all for a player who had just lost.
+- **A cast taken back with Arena's undo leaves no event.** The events of the states an
+  undo rolls back are dropped, so a cancelled cast no longer reads as cast.
+
 ## [0.8.0] - 2026-11-28
 
 ### Changed

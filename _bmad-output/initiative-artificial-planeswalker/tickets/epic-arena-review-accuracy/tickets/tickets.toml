@@ -1,0 +1,36 @@
+# epic-arena-review-accuracy: one entry per ticket, in build order. Entries 1 and 2 both edit src/arena/tracker.py, so they form one ordered lane; the spike changes no code.
+
+[[entry]]
+id = 1
+type = "story"
+title = "The tracker keeps every state Arena sends"
+description = "Applies queued game-state messages like ordinary ones, reads a player with no life field as 0, tags each event with the game state it came from so the events an undo rolls back can be dropped, and names the server version on every result. Today the dropped queued states lose the cast events (and any objects and zone changes) they carry, a player at 0 life comes back with life missing, and a cast the player backed out of stays in the log."
+verify = "A synthetic log with a queued CastSpell, a queued ability, a player whose life reaches 0, and a cast followed by a GameStateUpdate_Undo full state reads through read_game_state with the queued cast and ability present once, life 0, no cast event for the undone cast, and a server version on the result; a no_game result carries the server version too."
+covers = ["R1", "R2", "R3", "R6"]
+after = []
+hitl = false
+risk = "medium"
+references = ["evidence — _bmad-output/initiative-artificial-planeswalker/tickets/epic-arena-review-accuracy/arena-review-evidence.md, rows #11, #2, #14"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Events carry the right turn and the right name"
+description = "Gives events that precede a NewTurnStarted in the same message the turn that was ending, and names a moved card or token from the object it was before the move (the message's ObjectIdChanged annotation) when its new object is not visible. Today a cleanup discard reads as the next turn's, and a sacrificed token or a card returned to a hidden hand reads as \"a card\"."
+verify = "A synthetic log with a cleanup discard and NewTurnStarted in one message, a sacrificed token whose new id has no object, a token that dies from damage, and a graveyard card returned to the opponent's hand reads through read_game_state with the discard in the ending turn before \"turn begins\" and all three moves named."
+covers = ["R4", "R5"]
+after = [1]
+hitl = false
+risk = "low"
+references = ["evidence — _bmad-output/initiative-artificial-planeswalker/tickets/epic-arena-review-accuracy/arena-review-evidence.md, rows #11/#16 turn labels and #16"]
+
+[[entry]]
+id = 3
+type = "spike"
+title = "Re-check issues 3, 9, 10 and 13 on the fixed build"
+description = "Brad plays games on a build with entries 1 and 2 and keeps each Player.log; the review of each game is checked for a mass library exile (#3), a doubled trigger or resolve (#9), an adventure half cast (#10), sacrificed lands and Sylvan Library draws (#13) and an activated ability that was missing, such as Emry, Lurker of the Loch's (#11); any undo the games happen to hold is checked against entry 1's rollback rule. Each issue gets a verdict in this epic's Notes: fixed, or a new ticket in this epic carrying the log evidence reduced to message shapes. Waits on it: the epic's closure."
+verify = "Each of issues 3, 9, 10 and 13 has a dated verdict line in the epic's Notes, and each one still open has a ticket."
+covers = ["R7"]
+after = [1, 2]
+hitl = true
+risk = "low"

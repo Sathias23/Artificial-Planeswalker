@@ -400,7 +400,10 @@ class SnapshotBuilder:
     def _player(self, seat: int) -> PlayerView:
         tracker = self._tracker
         player = tracker.players.get(seat, {})
-        view = PlayerView(life=player.get("lifeTotal"))
+        # The client leaves out a field whose value is zero, so a player it has described with
+        # no life total is at 0.
+        life = player.get("lifeTotal", 0) if player else None
+        view = PlayerView(life=life if isinstance(life, int) else None)
         commanders = [self._grp_name(grp_id) for grp_id in self._commanders.get(seat, [])]
         view.commander = " + ".join(dict.fromkeys(name for name in commanders if name)) or None
         pool = [

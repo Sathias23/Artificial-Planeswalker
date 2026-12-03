@@ -1,0 +1,66 @@
+---
+type: epic
+title: "Arena game reviews report what happened"
+parent: initiative-artificial-planeswalker
+covers: []
+sources: []
+companions:
+  - _bmad-output/initiative-artificial-planeswalker/tickets/epic-arena-review-accuracy/arena-review-evidence.md
+after: []
+refined: true
+risk: medium
+---
+
+# Arena game reviews report what happened
+
+## Description
+
+`read_game_state` is used mostly to review finished Arena games, and the operator's tool-issues log (plugin 0.8.0, games of 2026-11-27 to 2026-12-03) shows reviews that misreport what was played: spells resolve with no cast, a cancelled cast reads as cast, a player at 0 life has no life total, sacrificed tokens have no name and some events sit in the wrong turn. The 2026-12-03 verification reproduced most of them and traced each to the tracker or snapshot (companion `arena-review-evidence.md`). This epic fixes those, then re-checks the issues it could not reproduce against fresh games.
+
+## Outcome
+
+An agent reviewing a finished Arena game reads every cast, resolution and ability under the right card and turn, with no phantom casts; the signal is a review of a fresh game that shows none of issues 2, 11, 14 and 16.
+
+## Requirements
+
+1. R1 (tool-issues #11): Every cast, resolution and ability the log reports appears in the review, including those Arena sends as queued game-state messages; a spell that resolved has its cast event.
+2. R2 (tool-issues #2): A player whose life total is 0 reads as 0, never missing.
+3. R3 (tool-issues #14): A cast the player backs out of (an Arena undo) leaves no event behind.
+4. R4 (tool-issues #11 turn labels, #16): Every event carries the turn it happened in and sits in order; a cleanup-step discard sits in the turn that ended, before the next turn begins.
+5. R5 (tool-issues #16, #11): A public card or token that moves where its new object is not visible (a sacrificed token, a graveyard card returned to hand) keeps the name it had before the move.
+6. R6 (tool-issues, Note): Every `read_game_state` result names the server version that produced it.
+7. R7 (tool-issues #3, #9, #10, #13): Each of issues 3, 9, 10 and 13 is settled against games played after R1-R5 ship: fixed, or a ticket carrying its evidence.
+
+## Constraints
+
+- `src/arena/` stays framework-free and never touches the project database (`AGENTS.md`, Where things are).
+- Fixtures are synthetic (`tests/fixtures/arena.py`); a real `Player.log` names players and account ids and is never committed (`AGENTS.md`).
+- Behaviour is tested through `read_game_state`, the real entry point (`AGENTS.md`, Policy).
+- A result-model or docstring change updates the magic-deckbuilding skill where it describes `read_game_state` and rebuilds `plugin/`; each story is one PR off `master` that runs the full Python gate (`AGENTS.md`).
+
+## Done when
+
+- A synthetic log holding a queued cast, an undone cast, a player at 0 life, a sacrificed token and a same-message cleanup discard reads through `read_game_state` with each event present once, named and in its turn (R1-R5).
+- Every result carries the server version (R6).
+- Issues 3, 9, 10 and 13 each have a recorded verdict from games played on the fixed build (R7).
+- CI on `master` is green, `plugin/` and the skill are in step, and the epic ships in a tagged release.
+
+## Boundaries
+
+- Not here: the deck-tool issues from the same log (double-faced card text, name-only import, short deck ids; standalone tickets in `_bmad-output/backlog/`), Brawl construction rules (#6), Arena rarity (#7, near epic-reliable-deck-workflows 2.5), semantic search (#8), Oko's legality (#15, not a bug).
+- Must not change: `read_game_state` stays read-only and stateless; a log shape the reader does not know costs one event or field, never the whole read; `recent_events` and `earlier_events` keep their meaning.
+
+## References
+
+- companion — `_bmad-output/initiative-artificial-planeswalker/tickets/epic-arena-review-accuracy/arena-review-evidence.md`, the verification per issue
+- source — `C:/Users/Sathias/Ideas/magic-the-gathering/tool-issues.md` (the operator's tool-issues log, outside the repo), issues 2, 3, 9, 10, 11, 13, 14, 16 and the closing Note
+- parent — `_bmad-output/initiative-artificial-planeswalker/initiative-artificial-planeswalker.md`, Constraints
+- process — `AGENTS.md` and `CONTRIBUTING.md`, the gate and the generated-artifact table
+
+## Notes
+
+- Decision: 2026-12-03, Brad: tickets written from the tool-issues review; the epic covers no initiative Requirements id (the Arena server postdates them), so its lines cite the tool-issues numbers.
+- Decision: 2026-12-03, tracer bullet: entry 1 (the tracker keeps every state Arena sends). It carries the confirmed, widest-impact cause (dropped queued messages) and the cheapest fixes beside it.
+- Decision: 2026-12-03: no Refactor sweep; the epic has three entries. Revisit if the spike adds tickets.
+- Decision: 2026-12-03, risk: entry 1 medium (it changes which messages the tracker applies, so every review's event list shifts); entry 2 and the spike low (labels and names only; no code).
+- Decision: 2026-12-03, Brad: entry 1 rolls back the events recorded at states after an undo message's `prevGameStateId` (the 2026-12-02 shape: undo state 354, prev 352, the cast at 353), from that one sample and with no deliberate capture first. Logged for later: if a review shows a lost or surviving event around an undo, capture an undo log then and revisit the rule.
