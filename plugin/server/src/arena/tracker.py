@@ -104,6 +104,28 @@ def annotation_details(annotation: dict[str, Any]) -> dict[str, Any]:
     return details
 
 
+def _starts_turn(annotation: dict[str, Any]) -> bool:
+    types = annotation.get("type")
+    return isinstance(types, list) and "AnnotationType_NewTurnStarted" in types
+
+
+def _renames(annotations: list[dict[str, Any]]) -> dict[int, int]:
+    """Map each id the engine gave an object in one message to the id it had before.
+
+    A card changes id when it changes zone, and the new object is not always one this player is
+    shown (a sacrificed token, a card returned to the opponent's hand) while the old one was.
+    """
+    renames: dict[int, int] = {}
+    for annotation in annotations:
+        types = annotation.get("type")
+        if isinstance(types, list) and "AnnotationType_ObjectIdChanged" in types:
+            details = annotation_details(annotation)
+            original, new = details.get("orig_id"), details.get("new_id")
+            if isinstance(original, int) and isinstance(new, int):
+                renames[new] = original
+    return renames
+
+
 class GameTracker:
     """The accumulated state of the latest game seen in a stream of log messages.
 
@@ -208,6 +230,7 @@ class GameTracker:
 
         if isinstance(state.get("gameInfo"), dict):
             self.game_info.update(state["gameInfo"])
+        ending_turn = self.turn_info.get("turnNumber")
         turn_info = state.get("turnInfo")
         if isinstance(turn_info, dict):
             if "phase" in turn_info:
@@ -237,8 +260,20 @@ class GameTracker:
 
         # Events are read before deletions are applied: an annotation may name an object this
         # same message removes.
-        for annotation in _dicts(state.get("annotations")):
-            self._record_events(annotation)
+        annotations = list(_dicts(state.get("annotations")))
+        new_turn = self.turn_info.get("turnNumber")
+        # A message that starts a turn also carries the end of the last one (a cleanup discard),
+        # listed before the turn start, and its turnInfo already holds the new number.
+        turn = (
+            ending_turn
+            if ending_turn is not None and any(map(_starts_turn, annotations))
+            else new_turn
+        )
+        renames = _renames(annotations)
+        for annotation in annotations:
+            if _starts_turn(annotation):
+                turn = new_turn
+            self._record_events(annotation, turn, renames)
         for instance_id in _ints(state.get("diffDeletedInstanceIds")):
             self.objects.pop(instance_id, None)
 
@@ -253,18 +288,19 @@ class GameTracker:
         grp_id = game_object.get("grpId") if game_object else None
         return grp_id if isinstance(grp_id, int) and grp_id > 0 else None
 
-    def _event(self, kind: str, **fields: Any) -> None:
-        """Record an event of the current turn and game state."""
+    def _event(self, turn: int | None, kind: str, **fields: Any) -> None:
+        """Record an event of ``turn`` in the current game state."""
         self.events.append(
-            GameEvent(
-                turn=self.turn_info.get("turnNumber"),
-                kind=kind,
-                game_state_id=self.game_state_id,
-                **fields,
-            )
+            GameEvent(turn=turn, kind=kind, game_state_id=self.game_state_id, **fields)
         )
 
-    def _record_events(self, annotation: dict[str, Any]) -> None:
+    def _record_events(
+        self, annotation: dict[str, Any], turn: int | None, renames: dict[int, int]
+    ) -> None:
+        """Record the events one annotation reports, as happening in ``turn``.
+
+        ``renames`` maps an id this message gave an object to the id it had before.
+        """
         types = annotation.get("type")
         if not isinstance(types, list):
             return
@@ -273,22 +309,28 @@ class GameTracker:
         affected = _ints(annotation.get("affectedIds"))
 
         if "AnnotationType_NewTurnStarted" in types:
-            self._event("turn", seat=self.turn_info.get("activePlayer"))
+            self._event(turn, "turn", seat=self.turn_info.get("activePlayer"))
 
         if "AnnotationType_ZoneTransfer" in types:
             source = self._zone(details.get("zone_src"))
             destination = self._zone(details.get("zone_dest"))
             for instance_id in affected:
-                game_object = self.objects.get(instance_id, {})
+                named_by = instance_id
+                if self._grp_id(instance_id) is None and self._grp_id(renames.get(instance_id)):
+                    # The card moved under a new id this player is not shown (a sacrificed
+                    # token, a card returned to a hidden hand); the id it left has its name.
+                    named_by = renames[instance_id]
+                game_object = self.objects.get(named_by, {})
                 seat = (
                     game_object.get("controllerSeatId")
                     or destination.get("ownerSeatId")
                     or source.get("ownerSeatId")
                 )
                 self._event(
+                    turn,
                     "zone",
                     seat=seat,
-                    grp_id=self._grp_id(instance_id),
+                    grp_id=self._grp_id(named_by),
                     category=str(details.get("category") or "") or None,
                     source_zone=source.get("type"),
                     destination_zone=destination.get("type"),
@@ -298,6 +340,7 @@ class GameTracker:
             for target in affected:
                 is_player = target in self.players
                 self._event(
+                    turn,
                     "damage",
                     grp_id=self._grp_id(affector),
                     amount=details.get("damage"),
@@ -307,7 +350,7 @@ class GameTracker:
 
         if "AnnotationType_ModifiedLife" in types:
             for target in affected:
-                self._event("life", seat=target, amount=details.get("life"))
+                self._event(turn, "life", seat=target, amount=details.get("life"))
 
         for counter_type, sign in (
             ("AnnotationType_CounterAdded", 1),
@@ -317,6 +360,7 @@ class GameTracker:
                 amount = details.get("transaction_amount")
                 for target in affected:
                     self._event(
+                        turn,
                         "counter",
                         grp_id=self._grp_id(target),
                         target_seat=target if target in self.players else None,
@@ -328,7 +372,10 @@ class GameTracker:
             for instance_id in affected:
                 token = self.objects.get(instance_id, {})
                 self._event(
-                    "token", seat=token.get("controllerSeatId"), grp_id=self._grp_id(instance_id)
+                    turn,
+                    "token",
+                    seat=token.get("controllerSeatId"),
+                    grp_id=self._grp_id(instance_id),
                 )
 
         if "AnnotationType_AbilityInstanceCreated" in types:
@@ -338,6 +385,7 @@ class GameTracker:
                     # A mana ability never becomes an object, and tapping a land is not news.
                     continue
                 self._event(
+                    turn,
                     "ability",
                     seat=ability.get("controllerSeatId"),
                     grp_id=self._grp_id(affector) or ability.get("objectSourceGrpId"),

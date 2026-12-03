@@ -754,6 +754,146 @@ class TestEveryStateArenaSends:
         assert read(lines).recent_events == ["T5 you gained 1 life", "T5 you cast Grizzly Bears"]
 
 
+class TestEventsCarryTheRightTurnAndName:
+    """A turn's last events keep its number; a card that changes id on the move keeps its name."""
+
+    def _opponent_draws(self, annotation_id: int, instance_id: int) -> dict:
+        return a.annotation(
+            annotation_id,
+            ["ZoneTransfer"],
+            affector=1,
+            affected=[instance_id],
+            zone_src=a.LIBRARY_1,
+            zone_dest=a.HAND_1,
+            category="Draw",
+        )
+
+    def _you_discard_then_the_turn_passes(self, discarded: int) -> list[dict]:
+        """Your cleanup discard, then the opponent's turn starts and they draw: one message."""
+        return [
+            a.annotation(
+                90,
+                ["ZoneTransfer"],
+                affector=2,
+                affected=[discarded],
+                zone_src=a.HAND_2,
+                zone_dest=a.GRAVEYARD_2,
+                category="Discard",
+            ),
+            a.annotation(91, ["NewTurnStarted"], affector=1, affected=[1]),
+            self._opponent_draws(92, 304),
+        ]
+
+    def test_a_cleanup_discard_is_labelled_with_the_turn_it_ended(self, read, opening):
+        cleanup = a.game_state(
+            2,
+            2,
+            turnInfo=a.turn(6, active=1),
+            zones=[
+                a.zone(a.HAND_2, "Hand", [201], owner=2),
+                a.zone(a.GRAVEYARD_2, "Graveyard", [420], owner=2),
+                a.zone(a.HAND_1, "Hand", [301, 302, 303, 304], owner=1),
+            ],
+            gameObjects=[a.card(420, a.BEAR, a.GRAVEYARD_2, 2)],
+            diffDeletedInstanceIds=[202],
+            annotations=[
+                a.annotation(89, ["ObjectIdChanged"], affected=[202], orig_id=202, new_id=420),
+                *self._you_discard_then_the_turn_passes(420),
+            ],
+        )
+
+        assert read([*opening, a.gre_line(cleanup)]).recent_events == [
+            "T5 you discarded Grizzly Bears",
+            "T6 turn begins (opponent)",
+            "T6 opponent drew a card",
+        ]
+
+    def test_a_turn_start_in_the_first_state_seen_takes_that_states_turn(self, read):
+        first = opening_state(
+            turnInfo=a.turn(6, active=1),
+            annotations=self._you_discard_then_the_turn_passes(202),
+        )
+
+        assert read([a.gre_line(a.connect(2)), a.gre_line(first)]).recent_events == [
+            "T6 you discarded Grizzly Bears",
+            "T6 turn begins (opponent)",
+            "T6 opponent drew a card",
+        ]
+
+    @pytest.mark.parametrize(
+        ("original", "controller", "category", "source", "destination", "expected"),
+        [
+            (330, 1, "Sacrifice", a.BATTLEFIELD, a.GRAVEYARD_1, "T5 opponent sacrificed Bear"),
+            # The seat is the token's controller, not the owner of the graveyard it goes to.
+            (330, 2, "Sacrifice", a.BATTLEFIELD, a.GRAVEYARD_1, "T5 you sacrificed Bear"),
+            (330, 1, "SBA_Damage", a.BATTLEFIELD, a.GRAVEYARD_1, "T5 Bear died from damage"),
+            (
+                320,
+                1,
+                "Return",
+                a.GRAVEYARD_1,
+                a.HAND_1,
+                "T5 Giant Growth moved graveyard -> hand (Return)",
+            ),
+        ],
+        ids=[
+            "sacrificed-token",
+            "stolen-token-sacrificed",
+            "token-dies-from-damage",
+            "return-to-hidden-hand",
+        ],
+    )
+    def test_a_move_to_an_unseen_object_is_named_from_the_original(
+        self, read, opening, original, controller, category, source, destination, expected
+    ):
+        # The opponent's Bear token, on the battlefield since an earlier state.
+        bear_token = a.card(
+            330, a.TOKEN, a.BATTLEFIELD, 1, type="GameObjectType_Token", controllerSeatId=controller
+        )
+        token = a.game_state(
+            2,
+            2,
+            zones=[a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 310, 330])],
+            gameObjects=[bear_token],
+        )
+        # The card moves under a new id that this player is never shown.
+        move = a.game_state(
+            3,
+            2,
+            diffDeletedInstanceIds=[original, 430],
+            annotations=[
+                a.annotation(
+                    93, ["ObjectIdChanged"], affected=[original], orig_id=original, new_id=430
+                ),
+                a.annotation(
+                    94,
+                    ["ZoneTransfer"],
+                    affector=310,
+                    affected=[430],
+                    zone_src=source,
+                    zone_dest=destination,
+                    category=category,
+                ),
+            ],
+        )
+
+        assert read([*opening, a.gre_line(token), a.gre_line(move)]).recent_events == [expected]
+
+    def test_a_card_hidden_before_the_move_stays_hidden(self, read, opening):
+        # A library card is only an id: the engine never described it to this player.
+        draw = a.game_state(
+            2,
+            2,
+            zones=[a.zone(a.HAND_1, "Hand", [301, 302, 303, 422], owner=1)],
+            annotations=[
+                a.annotation(95, ["ObjectIdChanged"], affected=[1000], orig_id=1000, new_id=422),
+                self._opponent_draws(96, 422),
+            ],
+        )
+
+        assert read([*opening, a.gre_line(draw)]).recent_events == ["T5 opponent drew a card"]
+
+
 class TestTheEndOfTheGame:
     def _conceded(self, winner: int) -> str:
         over = a.game_state(
