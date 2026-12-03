@@ -81,3 +81,4 @@ A deckbuilder resolves, imports and exports a representative 100-card Arena deck
 - Handoff: quality-pass story 5.6 (epic-quality-mcp-tools, was 16) folds the three existing card-name resolvers into one indexed, bounded resolver, and story 5.9 (was 71) sums mixed-printing Arena lines in `import_decklist`; entries 1 and 4 build on the same code.
 - Decision: 2026-11-09, board review, Brad: story 5.6 (was 16) lands before entry 1 and story 5.9 (was 71) before entry 4 (`after` keys `5.6` and `5.9`).
 - Assumption: the five entries are v6 review drafts ("epic-1-stories-draft-awaiting-review"); refine with Sofia before building. Done when was written by the migration; confirm with Sofia.
+- Decision: 2026-12-03, Brad: plain `QUANTITY Card Name` line parsing ships first as the standalone backlog story `_bmad-output/backlog/story-decklists-import-from-plain-card-name-lines.md`; entry 4 keeps the shared resolver, header-less lists, partial results and retry semantics.

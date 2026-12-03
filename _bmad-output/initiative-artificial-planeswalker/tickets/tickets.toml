@@ -10,6 +10,13 @@ covers = ["R1", "R2", "R3", "R4", "R5", "R6"]
 after = [{ epic = 7, needs = "7.1 before 1.4" }]
 
 [[epic]]
+id = 11
+slug = "epic-arena-review-accuracy"
+title = "Arena game reviews report what happened"
+description = "read_game_state reports every cast, resolution and ability under the right card and turn, with no phantom casts and a life total at 0, and the issues the 2026-12 verification could not reproduce are settled on fresh games."
+covers = []
+
+[[epic]]
 id = 4
 slug = "epic-codebase-quality-pass"
 title = "Codebase quality pass: groundwork"
