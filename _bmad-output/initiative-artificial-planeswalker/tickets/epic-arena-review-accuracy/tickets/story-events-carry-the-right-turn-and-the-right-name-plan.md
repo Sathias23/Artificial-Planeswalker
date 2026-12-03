@@ -3,7 +3,7 @@ title: "Events carry the right turn and the right name"
 type: 'bugfix'
 ticket: 2
 created: '2026-12-04'
-status: 'built'
+status: 'done'
 baseline_revision: 'aa1b0ccb7359cf0559567cd63812307f7e5d2b18'
 route: 'full'
 route_source: 'auto'
