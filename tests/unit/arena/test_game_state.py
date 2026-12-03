@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from src import __version__
 from src.arena import locate
 from src.arena.locate import CARD_DATABASE_ENV, LOG_PATH_ENV
 from src.arena.reader import read_game_state
@@ -578,6 +579,181 @@ class TestRecentEvents:
         ]
 
 
+class TestEveryStateArenaSends:
+    """Arena delivers some states late, as queued messages, and an undo takes a cast back."""
+
+    def _opponent_casts(self, game_state_id: int, *, queued: bool = False) -> str:
+        cast = a.game_state(
+            game_state_id,
+            2,
+            queued=queued,
+            zones=[
+                a.zone(a.STACK, "Stack", [400]),
+                a.zone(a.HAND_1, "Hand", [301, 302], owner=1),
+            ],
+            gameObjects=[a.card(400, a.GIANT_GROWTH, a.STACK, 1)],
+            annotations=[
+                a.annotation(
+                    70,
+                    ["ZoneTransfer"],
+                    affector=1,
+                    affected=[400],
+                    zone_src=a.HAND_1,
+                    zone_dest=a.STACK,
+                    category="CastSpell",
+                )
+            ],
+        )
+        return a.gre_line(cast)
+
+    def _your_trigger(self, game_state_id: int, *, queued: bool = False) -> str:
+        trigger = a.card(
+            401, a.BEAR_TRIGGER, a.STACK, 2, type="GameObjectType_Ability", objectSourceGrpId=a.BEAR
+        )
+        state = a.game_state(
+            game_state_id,
+            2,
+            queued=queued,
+            zones=[a.zone(a.STACK, "Stack", [401, 400])],
+            gameObjects=[trigger],
+            annotations=[
+                a.annotation(71, ["AbilityInstanceCreated"], affector=213, affected=[401])
+            ],
+        )
+        return a.gre_line(state)
+
+    def test_a_queued_cast_and_ability_are_reviewed_like_any_other(self, read, opening):
+        resolve = a.game_state(
+            4,
+            2,
+            zones=[
+                a.zone(a.STACK, "Stack", [401]),
+                a.zone(a.GRAVEYARD_1, "Graveyard", [320, 400], owner=1),
+            ],
+            gameObjects=[a.card(400, a.GIANT_GROWTH, a.GRAVEYARD_1, 1)],
+            annotations=[
+                a.annotation(
+                    72,
+                    ["ZoneTransfer"],
+                    affector=1,
+                    affected=[400],
+                    zone_src=a.STACK,
+                    zone_dest=a.GRAVEYARD_1,
+                    category="Resolve",
+                )
+            ],
+        )
+        lines = [
+            *opening,
+            self._opponent_casts(2, queued=True),
+            self._your_trigger(3, queued=True),
+            a.gre_line(resolve),
+        ]
+
+        assert read(lines).recent_events == [
+            "T5 opponent cast Giant Growth",
+            "T5 Grizzly Bears ability (you): When Grizzly Bears enters, you gain 1 life.",
+            "T5 Giant Growth resolved",
+        ]
+
+    def test_a_queued_state_changes_the_board(self, read, opening):
+        lines = [*opening, self._opponent_casts(2, queued=True), self._your_trigger(3, queued=True)]
+
+        result = read(lines)
+
+        assert [(item.name, item.controller) for item in result.stack] == [
+            ("ability of Grizzly Bears", "you"),
+            ("Giant Growth", "opponent"),
+        ]
+        assert result.opponent.hand_count == 2
+
+    def test_a_player_at_zero_life_reads_as_zero(self, read, opening):
+        # The client leaves out a field whose value is zero, so the player arrives with no life.
+        dead = a.game_state(2, 2, players=[{"systemSeatNumber": 1, "teamId": 1}])
+
+        opponent = read([*opening, a.gre_line(dead)]).opponent
+
+        assert opponent.life == 0
+        assert opponent.model_dump()["life"] == 0
+
+    def _undo_to(self, game_state_id: int, prev_game_state_id: int) -> str:
+        # The engine resends the whole board as it stood before the cast.
+        state = opening_state(
+            game_state_id=game_state_id,
+            update="GameStateUpdate_Undo",
+            prevGameStateId=prev_game_state_id,
+        )
+        return a.gre_line(state)
+
+    def _you_gain_one_life(self, game_state_id: int) -> str:
+        gain = a.game_state(
+            game_state_id,
+            2,
+            players=[a.player(2, life=21)],
+            annotations=[a.annotation(80, ["ModifiedLife"], affector=213, affected=[2], life=1)],
+        )
+        return a.gre_line(gain)
+
+    def _you_cast_a_bear(self, game_state_id: int) -> str:
+        cast = a.game_state(
+            game_state_id,
+            2,
+            zones=[a.zone(a.STACK, "Stack", [410]), a.zone(a.HAND_2, "Hand", [201], owner=2)],
+            gameObjects=[a.card(410, a.BEAR, a.STACK, 2)],
+            diffDeletedInstanceIds=[202],
+            annotations=[
+                a.annotation(
+                    81,
+                    ["ZoneTransfer"],
+                    affector=2,
+                    affected=[410],
+                    zone_src=a.HAND_2,
+                    zone_dest=a.STACK,
+                    category="CastSpell",
+                )
+            ],
+        )
+        return a.gre_line(cast)
+
+    def test_a_cast_taken_back_by_an_undo_leaves_no_event(self, read, opening):
+        play_land = a.game_state(
+            5,
+            2,
+            annotations=[
+                a.annotation(
+                    82,
+                    ["ZoneTransfer"],
+                    affector=2,
+                    affected=[212],
+                    zone_src=a.HAND_2,
+                    zone_dest=a.BATTLEFIELD,
+                    category="PlayLand",
+                )
+            ],
+        )
+        lines = [
+            *opening,
+            self._you_gain_one_life(2),
+            self._you_cast_a_bear(3),
+            self._undo_to(4, prev_game_state_id=2),
+            a.gre_line(play_land),
+        ]
+
+        result = read(lines)
+
+        assert result.recent_events == ["T5 you gained 1 life", "T5 you played Forest"]
+        assert [card.name for card in result.you.hand] == ["Giant Growth", "Grizzly Bears"]
+        assert result.stack == []
+
+    def test_a_full_state_that_is_not_an_undo_keeps_every_event(self, read, opening):
+        # A reconnect resends the whole board too, but takes nothing back.
+        resend = opening_state(game_state_id=4, update="GameStateUpdate_SendAndRecord")
+
+        lines = [*opening, self._you_gain_one_life(2), self._you_cast_a_bear(3), a.gre_line(resend)]
+
+        assert read(lines).recent_events == ["T5 you gained 1 life", "T5 you cast Grizzly Bears"]
+
+
 class TestTheEndOfTheGame:
     def _conceded(self, winner: int) -> str:
         over = a.game_state(
@@ -696,6 +872,47 @@ class TestWhenTheGameCannotBeRead:
         assert result.warnings == [
             "Some cards are not in Arena's card database and are shown by number."
         ]
+
+
+class TestTheServerVersion:
+    """Every result says which build produced it, so a report of a wrong review can be placed."""
+
+    def test_a_game_names_it(self, read, opening):
+        assert read(opening).server_version == __version__
+
+    @pytest.mark.parametrize(
+        ("lines", "detailed_logs", "status"),
+        [([], True, "no_game"), ([], False, "detailed_logs_disabled")],
+    )
+    def test_a_result_without_a_game_names_it(self, read, lines, detailed_logs, status):
+        result = read(lines, detailed_logs=detailed_logs)
+
+        assert result.status == status
+        assert result.server_version == __version__
+
+    def test_a_missing_log_names_it(self, tmp_path: Path):
+        result = read_game_state(log_path=tmp_path / "absent" / "Player.log")
+
+        assert (result.status, result.server_version) == ("log_not_found", __version__)
+
+    def test_an_error_names_it(self, read, opening, monkeypatch):
+        def broken(self, **_):
+            raise TypeError("a shape nobody has seen yet")
+
+        monkeypatch.setattr(SnapshotBuilder, "build", broken)
+
+        result = read(opening)
+
+        assert (result.status, result.server_version) == ("error", __version__)
+
+    async def test_the_tool_sends_it_with_no_game(self, tmp_path: Path, card_database: Path):
+        log = a.write_log(tmp_path / "Player.log", [])
+        server = build_server(log_path=log, card_database=card_database)
+
+        _, structured = await server.call_tool("read_game_state", {})
+
+        assert structured["status"] == "no_game"
+        assert structured["server_version"] == __version__
 
 
 class TestFindingTheFiles:

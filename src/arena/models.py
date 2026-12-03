@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
+from src import __version__
+
 GameStateStatus = Literal["ok", "no_game", "detailed_logs_disabled", "log_not_found", "error"]
 Seat = Literal["you", "opponent"]
 
@@ -137,6 +139,13 @@ class GameStateResult(CompactModel):
     """The latest Arena game as this player sees it."""
 
     status: GameStateStatus
+    server_version: str = Field(
+        default=__version__,
+        description=(
+            "The Artificial Planeswalker version that produced this result; quote it when "
+            "reporting a review that looks wrong."
+        ),
+    )
     message: str | None = None
     in_progress: bool | None = None
     result: str | None = Field(default=None, description="How the game ended, once it has.")

@@ -1,14 +1,16 @@
 """Replay the Arena client's game-state messages into the current raw state of one game.
 
 The game engine sends one full state when a game starts (and again after an undo or a reconnect)
-and diffs from then on. A diff carries only the zones, objects and players that changed, plus the
-ids of objects and annotations that ceased to exist, so the current state exists nowhere in the log
-and has to be accumulated. :class:`GameTracker` does that and nothing else: it holds the engine's
-own dictionaries, unnamed and uninterpreted, and :mod:`src.arena.snapshot` reads them.
+and diffs from then on, some of them held back and logged late as queued messages. A diff carries
+only the zones, objects and players that changed, plus the ids of objects and annotations that
+ceased to exist, so the current state exists nowhere in the log and has to be accumulated.
+:class:`GameTracker` does that and nothing else: it holds the engine's own dictionaries, unnamed
+and uninterpreted, and :mod:`src.arena.snapshot` reads them.
 
 The one thing it interprets is the transient annotations on each message (a spell cast, damage
 dealt), because the objects they refer to can be gone by the next message. Those become
-:class:`GameEvent` records, kept as ids so that naming stays the snapshot's job.
+:class:`GameEvent` records, kept as ids so that naming stays the snapshot's job, and tagged with
+the state they came from so that an undo can take back the events of the states it rolls back.
 
 The log format is undocumented, so every container is checked before it is walked: a field that
 is ``null`` or the wrong type where a list or an object was expected is treated as absent.
@@ -20,7 +22,10 @@ from typing import Any
 
 _FULL_STATE = "GameStateType_Full"
 _CONNECT = "GREMessageType_ConnectResp"
-_GAME_STATE = "GREMessageType_GameStateMessage"
+# A queued state is one the engine held back and the client logged late; its body is an ordinary
+# state's, and its id is never sent again, so skipping it loses what it carries for good.
+_GAME_STATES = {"GREMessageType_GameStateMessage", "GREMessageType_QueuedGameStateMessage"}
+_UNDO = "GameStateUpdate_Undo"
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,7 @@ class GameEvent:
         target_grp_id: The permanent damaged.
         ability_id: The ability that triggered or was activated.
         counter_type: The engine's counter-kind number.
+        game_state_id: The game state whose message reported it.
     """
 
     turn: int | None
@@ -54,6 +60,7 @@ class GameEvent:
     target_grp_id: int | None = None
     ability_id: int | None = None
     counter_type: int | None = None
+    game_state_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -162,7 +169,7 @@ class GameTracker:
                 self.seat = seats[0]
             return
 
-        if message_type == _GAME_STATE:
+        if message_type in _GAME_STATES:
             state = message.get("gameStateMessage")
             if isinstance(state, dict):
                 if self.seat is None and seats:
@@ -185,6 +192,15 @@ class GameTracker:
             self._reset_board()
             self.players = {}
             self.pending = None
+            rolled_back_to = state.get("prevGameStateId")
+            if state.get("update") == _UNDO and isinstance(rolled_back_to, int):
+                # An undo resends the board as it stood at prevGameStateId, skipping the states
+                # in between, so what happened in those states did not happen.
+                self.events[:] = [
+                    event
+                    for event in self.events
+                    if event.game_state_id is None or event.game_state_id <= rolled_back_to
+                ]
         elif self.pending is not None and game_state_id > self.pending.game_state_id:
             # The engine only moves on once the decision has been answered.
             self.pending = None
@@ -237,6 +253,17 @@ class GameTracker:
         grp_id = game_object.get("grpId") if game_object else None
         return grp_id if isinstance(grp_id, int) and grp_id > 0 else None
 
+    def _event(self, kind: str, **fields: Any) -> None:
+        """Record an event of the current turn and game state."""
+        self.events.append(
+            GameEvent(
+                turn=self.turn_info.get("turnNumber"),
+                kind=kind,
+                game_state_id=self.game_state_id,
+                **fields,
+            )
+        )
+
     def _record_events(self, annotation: dict[str, Any]) -> None:
         types = annotation.get("type")
         if not isinstance(types, list):
@@ -244,12 +271,9 @@ class GameTracker:
         details = annotation_details(annotation)
         affector = annotation.get("affectorId")
         affected = _ints(annotation.get("affectedIds"))
-        turn = self.turn_info.get("turnNumber")
 
         if "AnnotationType_NewTurnStarted" in types:
-            self.events.append(
-                GameEvent(turn=turn, kind="turn", seat=self.turn_info.get("activePlayer"))
-            )
+            self._event("turn", seat=self.turn_info.get("activePlayer"))
 
         if "AnnotationType_ZoneTransfer" in types:
             source = self._zone(details.get("zone_src"))
@@ -261,37 +285,29 @@ class GameTracker:
                     or destination.get("ownerSeatId")
                     or source.get("ownerSeatId")
                 )
-                self.events.append(
-                    GameEvent(
-                        turn=turn,
-                        kind="zone",
-                        seat=seat,
-                        grp_id=self._grp_id(instance_id),
-                        category=str(details.get("category") or "") or None,
-                        source_zone=source.get("type"),
-                        destination_zone=destination.get("type"),
-                    )
+                self._event(
+                    "zone",
+                    seat=seat,
+                    grp_id=self._grp_id(instance_id),
+                    category=str(details.get("category") or "") or None,
+                    source_zone=source.get("type"),
+                    destination_zone=destination.get("type"),
                 )
 
         if "AnnotationType_DamageDealt" in types:
             for target in affected:
                 is_player = target in self.players
-                self.events.append(
-                    GameEvent(
-                        turn=turn,
-                        kind="damage",
-                        grp_id=self._grp_id(affector),
-                        amount=details.get("damage"),
-                        target_seat=target if is_player else None,
-                        target_grp_id=None if is_player else self._grp_id(target),
-                    )
+                self._event(
+                    "damage",
+                    grp_id=self._grp_id(affector),
+                    amount=details.get("damage"),
+                    target_seat=target if is_player else None,
+                    target_grp_id=None if is_player else self._grp_id(target),
                 )
 
         if "AnnotationType_ModifiedLife" in types:
             for target in affected:
-                self.events.append(
-                    GameEvent(turn=turn, kind="life", seat=target, amount=details.get("life"))
-                )
+                self._event("life", seat=target, amount=details.get("life"))
 
         for counter_type, sign in (
             ("AnnotationType_CounterAdded", 1),
@@ -300,27 +316,19 @@ class GameTracker:
             if counter_type in types:
                 amount = details.get("transaction_amount")
                 for target in affected:
-                    self.events.append(
-                        GameEvent(
-                            turn=turn,
-                            kind="counter",
-                            grp_id=self._grp_id(target),
-                            target_seat=target if target in self.players else None,
-                            amount=sign * amount if isinstance(amount, int) else None,
-                            counter_type=details.get("counter_type"),
-                        )
+                    self._event(
+                        "counter",
+                        grp_id=self._grp_id(target),
+                        target_seat=target if target in self.players else None,
+                        amount=sign * amount if isinstance(amount, int) else None,
+                        counter_type=details.get("counter_type"),
                     )
 
         if "AnnotationType_TokenCreated" in types:
             for instance_id in affected:
                 token = self.objects.get(instance_id, {})
-                self.events.append(
-                    GameEvent(
-                        turn=turn,
-                        kind="token",
-                        seat=token.get("controllerSeatId"),
-                        grp_id=self._grp_id(instance_id),
-                    )
+                self._event(
+                    "token", seat=token.get("controllerSeatId"), grp_id=self._grp_id(instance_id)
                 )
 
         if "AnnotationType_AbilityInstanceCreated" in types:
@@ -329,12 +337,9 @@ class GameTracker:
                 if not ability:
                     # A mana ability never becomes an object, and tapping a land is not news.
                     continue
-                self.events.append(
-                    GameEvent(
-                        turn=turn,
-                        kind="ability",
-                        seat=ability.get("controllerSeatId"),
-                        grp_id=self._grp_id(affector) or ability.get("objectSourceGrpId"),
-                        ability_id=ability.get("grpId"),
-                    )
+                self._event(
+                    "ability",
+                    seat=ability.get("controllerSeatId"),
+                    grp_id=self._grp_id(affector) or ability.get("objectSourceGrpId"),
+                    ability_id=ability.get("grpId"),
                 )

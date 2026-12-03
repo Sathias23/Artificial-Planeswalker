@@ -76,7 +76,9 @@ def build_server(log_path: Path | None = None, card_database: Path | None = None
             ``detailed_logs_disabled`` (``message`` says how the user turns logging on),
             ``log_not_found`` (Arena is not installed here or has never run) or ``error``.
             ``seconds_since_last_update`` is the age of the newest game message; ``warnings``
-            lists anything that degraded the result.
+            lists anything that degraded the result. Every result, whatever its status, carries
+            ``server_version``, the plugin build that produced it: quote it when the user reports
+            a review that looks wrong.
         """
         return await asyncio.to_thread(
             _read_game_state,
