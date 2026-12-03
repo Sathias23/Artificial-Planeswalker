@@ -17,6 +17,14 @@ description = "read_game_state reports every cast, resolution and ability under 
 covers = []
 
 [[epic]]
+id = 12
+slug = "epic-companion-game-review"
+title = "Game reviews point at the mistake in the companion"
+description = "After a match, one post-match command produces a review the companion shows as the agent's judged mistakes, each on its board with the better line; post-game only."
+covers = []
+after = [{ epic = 11, needs = "the whole epic before its first story" }]
+
+[[epic]]
 id = 4
 slug = "epic-codebase-quality-pass"
 title = "Codebase quality pass: groundwork"
