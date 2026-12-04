@@ -72,11 +72,19 @@ _PUBLIC_ZONES = {
     "ZoneType_Command",
 }
 _HAND_ZONE = "ZoneType_Hand"
+_MATCH_COMPLETED = "MatchGameRoomStateType_MatchCompleted"
 
 
 def _list(value: Any) -> list[Any]:
     """Return ``value`` if it is a list, and an empty one for ``null`` or any other shape."""
     return value if isinstance(value, list) else []
+
+
+def _game_scope(results: Any) -> list[dict[str, Any]]:
+    """Return the game-scope entries of a result list, oldest first."""
+    return [
+        r for r in _list(results) if isinstance(r, dict) and r.get("scope") == "MatchScope_Game"
+    ]
 
 
 def _enum(value: Any) -> str | None:
@@ -636,32 +644,64 @@ class SnapshotBuilder:
 
     # -- result -------------------------------------------------------------------------------
 
-    def _game_result(self) -> tuple[bool, str | None]:
-        """Return ``(in_progress, how it ended)``."""
+    def _game_result(self) -> tuple[bool, str | None, bool]:
+        """Return ``(in_progress, how it ended, whether that came from the match room)``.
+
+        The game's own ``gameInfo`` is read first. When it never says the game ended, because the
+        client summarized the batch that held the final state instead of logging it, the match
+        room's final result is used, provided the room has completed and is this game's match.
+        """
         info = self._tracker.game_info
         over = info.get("stage") == "GameStage_GameOver" or info.get("matchState") in (
             "MatchState_GameComplete",
             "MatchState_MatchComplete",
         )
         if not over:
-            return True, None
-        game_results = [
-            r
-            for r in _list(info.get("results"))
-            if isinstance(r, dict) and r.get("scope") == "MatchScope_Game"
-        ]
+            from_room = self._room_game_result()
+            if from_room is None:
+                return True, None, False
+            return False, self._outcome(from_room), True
+        game_results = _game_scope(info.get("results"))
         if not game_results:
-            return False, "game over"
-        last = game_results[-1]
+            return False, "game over", False
+        return False, self._outcome(game_results[-1]), False
+
+    def _outcome(self, result: dict[str, Any]) -> str:
+        """Word one game-scope result from this player's side: ``you lost (concede)``."""
         seat = self._tracker.seat
         my_team = self._tracker.players.get(seat, {}).get("teamId", seat) if seat else None
-        winner = last.get("winningTeamId")
-        if last.get("result") == "ResultType_Draw" or winner is None:
+        winner = result.get("winningTeamId")
+        if result.get("result") == "ResultType_Draw" or winner is None:
             outcome = "draw"
         else:
             outcome = "you won" if winner == my_team else "you lost"
-        reason = _enum(last.get("reason"))
-        return False, f"{outcome} ({reason})" if reason and reason != "game" else outcome
+        reason = _enum(result.get("reason"))
+        return f"{outcome} ({reason})" if reason and reason != "game" else outcome
+
+    def _room_game_result(self) -> dict[str, Any] | None:
+        """Return this game's result from a completed match room, or ``None``.
+
+        The room is used only when it names this game's match: a wrong "finished" would end a live
+        game, so a room whose match is another, or is not known, is not used. The last game-scope
+        result is the latest game's, since a room completes only after the match's last game.
+        """
+        room = self._tracker.room
+        if room.get("stateType") != _MATCH_COMPLETED:
+            return None
+        final = room.get("finalMatchResult")
+        if not isinstance(final, dict):
+            return None
+        match_id = self._tracker.game_info.get("matchID")
+        config = room.get("gameRoomConfig")
+        room_ids = [
+            value.get("matchId")
+            for value in (final, config)
+            if isinstance(value, dict) and value.get("matchId") is not None
+        ]
+        if not match_id or not room_ids or any(room_id != match_id for room_id in room_ids):
+            return None
+        game_results = _game_scope(final.get("resultList"))
+        return game_results[-1] if game_results else None
 
     def _event_name(self) -> str | None:
         room = self._tracker.room
@@ -697,7 +737,7 @@ class SnapshotBuilder:
             now_ms: The current time in epoch milliseconds, for the staleness figure.
         """
         tracker = self._tracker
-        in_progress, outcome = self._game_result()
+        in_progress, outcome, from_room = self._game_result()
 
         board = self._board(in_progress)
         if self._referenced:
@@ -746,5 +786,17 @@ class SnapshotBuilder:
         elif self._unnamed:
             result.warnings.append(
                 "Some cards are not in Arena's card database and are shown by number."
+            )
+        if tracker.summarized:
+            batches = "1 batch" if tracker.summarized == 1 else f"{tracker.summarized} batches"
+            result.warnings.append(
+                f"Arena summarized {batches} of this game's messages instead of logging them, so "
+                "the events they held are missing from recent_events and the board may be out of "
+                "date."
+            )
+        if from_room:
+            result.warnings.append(
+                "Arena never logged this game's final state, so the result comes from its match "
+                "summary and the board shows the last state it did log."
             )
         return result

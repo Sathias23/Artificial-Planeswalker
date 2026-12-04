@@ -76,9 +76,13 @@ def build_server(log_path: Path | None = None, card_database: Path | None = None
             ``detailed_logs_disabled`` (``message`` says how the user turns logging on),
             ``log_not_found`` (Arena is not installed here or has never run) or ``error``.
             ``seconds_since_last_update`` is the age of the newest game message; ``warnings``
-            lists anything that degraded the result. Every result, whatever its status, carries
-            ``server_version``, the plugin build that produced it: quote it when the user reports
-            a review that looks wrong.
+            lists anything that degraded the result. Two of them mark a gap in the log itself:
+            Arena summarized some of the game's messages instead of logging them (their events
+            are missing and the board may be out of date), and Arena never logged the final
+            state (the result is from the match summary; the board is the last state logged).
+            Tell the user what is missing and ask them about it rather than reconstructing the
+            gap. Every result, whatever its status, carries ``server_version``, the plugin build
+            that produced it: quote it when the user reports a review that looks wrong.
         """
         return await asyncio.to_thread(
             _read_game_state,

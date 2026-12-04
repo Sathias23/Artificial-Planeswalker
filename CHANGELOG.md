@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A game Arena summarized at the end reads as finished.** When the final game state is
+  over Arena's 50-object or 50-annotation log limit, Arena logs a summary line instead of
+  it, and the game used to read as still in progress with no result. The result now comes
+  from the match room's final result when the room has completed and names this game's
+  match, and a warning says the final state was never logged. A second warning counts
+  the batches of the game Arena summarized, whose events are missing from the review.
 - **An adventure resolves under the name of the half that was cast.** A review read "you
   cast Capsizing Wave" then "Sword Coast Serpent resolved": the card lands in exile under
   the creature's own number, and the resolve took its name from there. A card leaving

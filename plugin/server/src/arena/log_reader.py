@@ -5,9 +5,10 @@ state only exists as the sum of its diffs, and a scan costs well under a second,
 offset to keep and nothing to go stale between calls.
 
 Only two kinds of line are parsed: the engine-to-client game events and the match-room
-announcements, each one a single JSON document on its own line. Everything else (the client's own
-outgoing messages, which are pretty-printed across many lines, and the rest of the Unity log) is
-skipped by a substring test before any JSON work is done.
+announcements, each one a single JSON document on its own line. The one other game line read is
+the client's note that it summarized a batch of game events instead of logging them, which is
+counted. Everything else (the client's own outgoing messages, which are pretty-printed across many
+lines, and the rest of the Unity log) is skipped by a substring test before any JSON work is done.
 """
 
 import json
@@ -21,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 _GRE_KEY = '"greToClientEvent"'
 _ROOM_KEY = '"matchGameRoomStateChangedEvent"'
+# What the client logs in place of a batch of game messages when a state in it is over its
+# 50-object or 50-annotation limit; the lines after it give only each message's type and counts.
+_SUMMARIZED = "[Message summarized"
 _DETAILED_LOGS = "DETAILED LOGS:"
 _MONO_PATH = "Mono path[0] = '"
 _MANAGED_SUFFIX = "/MTGA_Data/Managed"
@@ -80,6 +84,8 @@ def scan_log(path: Path) -> LogScan:
                     # does not. Every call replays the whole log, so an event that cannot be
                     # applied must cost that event, never every message after it.
                     logger.warning("Skipped an Arena log event of an unexpected shape: %r", exc)
+            elif line.startswith(_SUMMARIZED):
+                scan.tracker.note_summarized()
             elif _DETAILED_LOGS in line:
                 scan.detailed_logs = "ENABLED" in line
             elif scan.install_dir is None and line.startswith(_MONO_PATH):

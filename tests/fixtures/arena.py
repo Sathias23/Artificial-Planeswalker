@@ -160,19 +160,82 @@ def gre_line(*messages: dict[str, Any], timestamp_ms: int = 1_794_994_893_580) -
     return f"{header}\n{json.dumps(document)}"
 
 
-def room_line(match_id: str, seat: int, event_id: str) -> str:
-    """A match-room announcement naming the event this player queued for."""
-    document = {
-        "matchGameRoomStateChangedEvent": {
-            "gameRoomInfo": {
-                "gameRoomConfig": {
-                    "matchId": match_id,
-                    "reservedPlayers": [{"systemSeatId": seat, "eventId": event_id}],
-                }
-            }
+_ABSENT: Any = object()
+
+
+def summary_lines(*counts: tuple[int, int], requests: tuple[str, ...] = ()) -> str:
+    """One engine-to-client event the client logged as a summary instead of its JSON.
+
+    The client does this when a state in the batch is over its 50-object or 50-annotation limit.
+
+    Args:
+        counts: ``(objects, annotations)`` for each game-state message in the batch.
+        requests: The other messages in the batch, such as ``"IntermissionReq"``, listed after
+            the states.
+    """
+    header = "[UnityCrossThreadLogger]18/11/2026 8:11:32 PM: Match to PLAYER: GreToClientEvent"
+    lines = [
+        header,
+        "[Message summarized because one or more GameStateMessages exceeded the 50 GameObject "
+        "or 50 Annotation limit.]",
+    ]
+    for objects, annotations in counts:
+        lines += [
+            "::: GameStateMessage",
+            f":: GameObject Count = {objects}",
+            f":: Annotation Count = {annotations}",
+        ]
+    lines += [f"::: {name}" for name in requests]
+    return "\n".join(lines)
+
+
+def match_result(match_id: str | None, winner: int, reason: str = "Game") -> dict[str, Any]:
+    """A completed match's ``finalMatchResult``: one game won by ``winner``, and the match."""
+    entries = [
+        {
+            "scope": f"MatchScope_{scope}",
+            "result": "ResultType_WinLoss",
+            "winningTeamId": winner,
+            "reason": f"ResultReason_{reason}",
         }
+        for scope in ("Game", "Match")
+    ]
+    result: dict[str, Any] = {
+        "matchCompletedReason": "MatchCompletedReasonType_Success",
+        "resultList": entries,
     }
-    return json.dumps(document)
+    if match_id is not None:
+        result["matchId"] = match_id
+    return result
+
+
+def room_line(
+    match_id: str | None,
+    seat: int,
+    event_id: str,
+    *,
+    state_type: str | None = None,
+    final_match_result: Any = _ABSENT,
+) -> str:
+    """A match-room announcement naming the event this player queued for.
+
+    Args:
+        match_id: The match the room is for; ``None`` leaves it out.
+        seat: This player's seat.
+        event_id: The event this player queued for.
+        state_type: The room's state, such as ``MatchCompleted``; left out when ``None``.
+        final_match_result: The room's ``finalMatchResult`` (see :func:`match_result`), written
+            as given, ``None`` included; left out when not passed.
+    """
+    config: dict[str, Any] = {"reservedPlayers": [{"systemSeatId": seat, "eventId": event_id}]}
+    if match_id is not None:
+        config["matchId"] = match_id
+    room: dict[str, Any] = {"gameRoomConfig": config}
+    if state_type is not None:
+        room["stateType"] = f"MatchGameRoomStateType_{state_type}"
+    if final_match_result is not _ABSENT:
+        room["finalMatchResult"] = final_match_result
+    return json.dumps({"matchGameRoomStateChangedEvent": {"gameRoomInfo": room}})
 
 
 def write_log(

@@ -368,6 +368,12 @@ server (id `arena-game-state`) with that one read-only tool.
   side or state, or only one of them is pointed at). Drop the `#N` before passing the name to a
   card tool.
 - The opponent's hand and both libraries are counts only. Never guess at hidden cards as fact.
+- Two `warnings` mean the log itself has a gap. "Arena summarized N batch(es)..." means Arena
+  logged some of the game's messages as a summary, so their events are missing from
+  `recent_events` and the board may be out of date. "Arena never logged this game's final
+  state..." means `result` came from the match summary and the board is the last state logged,
+  not the final one. Say what is missing and ask the user what happened there; never fill the gap
+  with a guess.
 - When the user says a review looks wrong (a missing cast, a wrong turn), quote the result's
   `server_version` alongside what looked wrong, so the report names the build that produced it.
 - Set `include_card_text=true` on the first call of a game or when a card is unfamiliar; card

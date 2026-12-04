@@ -1112,6 +1112,163 @@ class TestTheEndOfTheGame:
         assert result.pending_decision is None
 
 
+class TestASummarizedGame:
+    """Arena logs a batch whose state is over its size limit as a summary, not as JSON.
+
+    When that batch held the end of the game, the match room's final result is all that is left.
+    """
+
+    _SUMMARY_WARNING = "summarized"
+    _ROOM_WARNING = "never logged this game's final state"
+
+    @staticmethod
+    def _priority() -> str:
+        cast_bears = {"actionType": "ActionType_Cast", "grpId": a.BEAR, "instanceId": 202}
+        return a.gre_line(
+            a.request("ActionsAvailableReq", 1, 2, actionsAvailableReq={"actions": [cast_bears]})
+        )
+
+    @staticmethod
+    def _completed(match_id: str | None, final_match_result) -> str:
+        return a.room_line(
+            match_id,
+            2,
+            "Brawl_Ladder",
+            state_type="MatchCompleted",
+            final_match_result=final_match_result,
+        )
+
+    def _summarized_end(self, opening: list[str], winner: int, reason: str) -> list[str]:
+        """The shape of tool-issues #20: the game ends inside a summarized batch."""
+        return [
+            *opening,
+            self._priority(),
+            a.summary_lines((86, 256), (0, 0), (0, 6), requests=("IntermissionReq",)),
+            self._completed("match-1", a.match_result("match-1", winner, reason)),
+        ]
+
+    @staticmethod
+    def _with(result, text: str) -> list[str]:
+        return [warning for warning in result.warnings if text in warning]
+
+    @pytest.mark.parametrize(
+        ("winner", "reason", "expected"),
+        [(1, "Game", "you lost"), (2, "Concede", "you won (concede)")],
+    )
+    def test_the_match_rooms_result_ends_the_game(self, read, opening, winner, reason, expected):
+        result = read(self._summarized_end(opening, winner, reason))
+
+        assert result.status == "ok"
+        assert result.in_progress is False
+        assert result.result == expected
+        assert result.pending_decision is None
+        assert len(self._with(result, self._SUMMARY_WARNING)) == 1
+        assert "1 batch " in self._with(result, self._SUMMARY_WARNING)[0]
+        assert len(self._with(result, self._ROOM_WARNING)) == 1
+        # The last state that was logged is still there to review.
+        assert _names(result.you.hand) == ["Giant Growth", "Grizzly Bears"]
+
+    def test_a_game_that_ended_in_the_log_keeps_its_own_result_and_warns_of_nothing(
+        self, read, opening
+    ):
+        over = a.game_state(
+            2,
+            2,
+            gameInfo={
+                "matchID": "match-1",
+                "stage": "GameStage_GameOver",
+                "results": [
+                    {
+                        "scope": "MatchScope_Game",
+                        "result": "ResultType_WinLoss",
+                        "winningTeamId": 1,
+                        "reason": "ResultReason_Concede",
+                    }
+                ],
+            },
+        )
+        room = self._completed("match-1", a.match_result("match-1", 1, "Game"))
+
+        result = read([*opening, a.gre_line(over), room])
+
+        assert result.in_progress is False
+        assert result.result == "you lost (concede)"
+        assert result.warnings == []
+
+    def test_a_summary_mid_game_warns_that_events_are_missing(self, read, opening):
+        later = a.game_state(3, 2, players=[a.player(2, life=11)])
+
+        result = read(
+            [*opening, a.summary_lines((60, 3)), a.summary_lines((51, 0)), a.gre_line(later)]
+        )
+
+        assert result.in_progress is True
+        assert result.result is None
+        assert result.you.life == 11
+        assert len(result.warnings) == 1
+        assert "2 batches" in result.warnings[0]
+
+    @pytest.mark.parametrize(
+        ("game_match", "room_match"),
+        [("match-1", "match-0"), ("match-1", None), (None, "match-1")],
+        ids=["another-match", "room-without-id", "game-without-id"],
+    )
+    def test_a_room_not_known_to_be_this_games_match_is_not_used(
+        self, read, game_match, room_match
+    ):
+        info = {"gameNumber": 1, "stage": "GameStage_Play"}
+        if game_match is not None:
+            info["matchID"] = game_match
+        lines = [a.gre_line(a.connect(2)), a.gre_line(opening_state(gameInfo=info))]
+
+        result = read([*lines, self._completed(room_match, a.match_result(room_match, 1))])
+
+        assert result.in_progress is True
+        assert result.result is None
+        assert self._with(result, self._ROOM_WARNING) == []
+
+    def test_a_summary_from_an_earlier_game_is_not_counted(self, read, opening):
+        result = read(
+            [
+                *opening,
+                a.summary_lines((70, 70)),
+                a.gre_line(a.connect(2)),
+                a.gre_line(opening_state()),
+            ]
+        )
+
+        assert result.in_progress is True
+        assert result.warnings == []
+
+    @pytest.mark.parametrize(
+        "final_match_result",
+        [
+            None,
+            "complete",
+            {"matchId": "match-1", "resultList": None},
+            {"matchId": "match-1", "resultList": {"scope": "MatchScope_Game"}},
+            {"matchId": "match-1", "resultList": [None, 5, "MatchScope_Game"]},
+            {
+                "matchId": "match-1",
+                "resultList": [
+                    {"scope": "MatchScope_Match", "winningTeamId": 1, "reason": "ResultReason_Game"}
+                ],
+            },
+        ],
+        ids=["null", "not-an-object", "null-list", "not-a-list", "no-objects", "no-game-scope"],
+    )
+    def test_a_misshapen_room_is_treated_as_absent(self, read, opening, final_match_result, caplog):
+        result = read(
+            [*opening, a.summary_lines((86, 256)), self._completed("match-1", final_match_result)]
+        )
+
+        assert result.status == "ok"
+        assert result.in_progress is True
+        assert result.result is None
+        assert self._with(result, self._ROOM_WARNING) == []
+        assert "unexpected shape" not in caplog.text
+
+
 class TestMatchDetails:
     def test_the_event_name_comes_from_the_match_room(self, read, opening):
         assert read([a.room_line("match-1", 2, "Brawl_Ladder"), *opening]).event == "Brawl_Ladder"
