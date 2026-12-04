@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the match room's final result when the room has completed and names this game's
   match, and a warning says the final state was never logged. A second warning counts
   the batches of the game Arena summarized, whose events are missing from the review.
+- **An adventure resolves under the name of the half that was cast.** A review read "you
+  cast Capsizing Wave" then "Sword Coast Serpent resolved": the card lands in exile under
+  the creature's own number, and the resolve took its name from there. A card leaving
+  the stack, whether it resolves, is countered or is exiled, is now named as the spell it
+  was; an ordinary spell and a creature cast from exile after its adventure read as before.
 
 ## [0.9.0] - 2026-12-04
 

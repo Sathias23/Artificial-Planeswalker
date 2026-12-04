@@ -12,11 +12,15 @@ from typing import Any
 
 # Zone ids as the engine numbers them in a two-player game.
 COMMAND, STACK, BATTLEFIELD, EXILE = 26, 27, 28, 29
+# Where the engine parks an object it has replaced; never listed in a state's zones here.
+LIMBO = 30
 HAND_1, LIBRARY_1, GRAVEYARD_1 = 31, 32, 33
 HAND_2, LIBRARY_2, GRAVEYARD_2 = 35, 36, 37
 
 FOREST, BEAR, GIANT_GROWTH, ANGEL, EQUIPMENT, COMMANDER, TOKEN = 100, 101, 102, 103, 104, 105, 106
 PLANESWALKER, BATTLE = 107, 108
+# An adventurer card: the creature, and the adventure half, which the client numbers separately.
+ADVENTURER, ADVENTURE = 109, 110
 UNKNOWN_CARD = 999
 BEAR_TRIGGER, EQUIP_ABILITY = 9001, 9002
 WALKER_PLUS, WALKER_MINUS, WALKER_ULTIMATE = 9004, 9005, 9006
@@ -273,6 +277,8 @@ def build_card_database(
         7: "Bear",
         8: "Sorin Markov",
         9: "Invasion of Testing",
+        10: "Bonecrusher Giant",
+        11: "Stomp",
         20: "Basic Land",
         21: "Creature",
         22: "Instant",
@@ -321,6 +327,8 @@ def build_card_database(
             f"{WALKER_PLUS}:46,{WALKER_MINUS}:47,{WALKER_ULTIMATE}:48",
         ),
         (BATTLE, 9, "o2oW", 26, 35, "", "5", "9007:49"),
+        (ADVENTURER, 10, "o2oR", 21, 0, "4", "3", ""),
+        (ADVENTURE, 11, "o1oR", 22, 0, "", "", ""),
     ]
     # ability id, text id, loyalty cost
     abilities = [

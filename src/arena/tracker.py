@@ -26,6 +26,7 @@ _CONNECT = "GREMessageType_ConnectResp"
 # state's, and its id is never sent again, so skipping it loses what it carries for good.
 _GAME_STATES = {"GREMessageType_GameStateMessage", "GREMessageType_QueuedGameStateMessage"}
 _UNDO = "GameStateUpdate_Undo"
+_STACK = "ZoneType_Stack"
 
 
 @dataclass(frozen=True)
@@ -327,12 +328,21 @@ class GameTracker:
         if "AnnotationType_ZoneTransfer" in types:
             source = self._zone(details.get("zone_src"))
             destination = self._zone(details.get("zone_dest"))
+            leaves_stack = source.get("type") == _STACK
             for instance_id in affected:
                 named_by = instance_id
-                if self._grp_id(instance_id) is None and self._grp_id(renames.get(instance_id)):
-                    # The card moved under a new id this player is not shown (a sacrificed
-                    # token, a card returned to a hidden hand); the id it left has its name.
-                    named_by = renames[instance_id]
+                original = renames.get(instance_id)
+                if (
+                    original is not None
+                    and self._grp_id(original)
+                    and (leaves_stack or self._grp_id(instance_id) is None)
+                ):
+                    # A card leaving the stack (resolved, countered, exiled) is named as the
+                    # spell it was: an adventure lands in exile under the creature's own number,
+                    # not the half's. Otherwise, the card moved under a new id this player is not
+                    # shown (a sacrificed token, a card returned to a hidden hand); the id it
+                    # left has its name.
+                    named_by = original
                 game_object = self.objects.get(named_by, {})
                 seat = (
                     game_object.get("controllerSeatId")
