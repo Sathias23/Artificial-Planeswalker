@@ -894,6 +894,180 @@ class TestEventsCarryTheRightTurnAndName:
         assert read([*opening, a.gre_line(draw)]).recent_events == ["T5 opponent drew a card"]
 
 
+class TestASpellLeavesTheStackUnderTheNameItWasCast:
+    """A spell that resolves or is countered is named as it was cast, not as the card it lands as.
+
+    The case that differs is an adventure: the half is cast, and the card that leaves the stack
+    takes a new id in exile that carries the creature's own number.
+    """
+
+    _ON_STACK, _LANDED = 250, 251
+
+    def _cast_then_leave_the_stack(
+        self,
+        *,
+        card: int,
+        held_in: dict,
+        spell: int,
+        lands_as: int,
+        category: str,
+        destination: dict,
+    ) -> list[str]:
+        """Seat 2 casts ``card`` (instance 240, held in zone ``held_in``) as ``spell``; it then
+        leaves the stack for ``destination`` as ``lands_as``.
+
+        The shapes are the client's: each move gives the card a new id, announced by an
+        ``ObjectIdChanged`` in the same message as the transfer, and the message that takes the
+        card off the stack re-sends the stack object, parked in Limbo, before the transfer is read.
+        """
+        held_zone = held_in["zoneId"]
+        held = a.game_state(
+            2,
+            2,
+            zones=[{**held_in, "objectInstanceIds": [*held_in["objectInstanceIds"], 240]}],
+            gameObjects=[a.card(240, card, held_zone, 2)],
+        )
+        cast = a.game_state(
+            3,
+            2,
+            zones=[held_in, a.zone(a.STACK, "Stack", [self._ON_STACK])],
+            gameObjects=[a.card(self._ON_STACK, spell, a.STACK, 2)],
+            diffDeletedInstanceIds=[240],
+            annotations=[
+                a.annotation(
+                    97, ["ObjectIdChanged"], affected=[240], orig_id=240, new_id=self._ON_STACK
+                ),
+                a.annotation(
+                    98,
+                    ["ZoneTransfer"],
+                    affected=[self._ON_STACK],
+                    zone_src=held_zone,
+                    zone_dest=a.STACK,
+                    category="CastSpell",
+                ),
+            ],
+        )
+        resolution = (
+            [
+                a.annotation(
+                    99,
+                    ["ResolutionComplete"],
+                    affector=self._ON_STACK,
+                    affected=[self._ON_STACK],
+                    grpid=spell,
+                )
+            ]
+            if category == "Resolve"
+            else []
+        )
+        leave = a.game_state(
+            4,
+            2,
+            zones=[
+                a.zone(a.STACK, "Stack", []),
+                {**destination, "objectInstanceIds": [self._LANDED]},
+            ],
+            gameObjects=[
+                a.card(self._ON_STACK, spell, a.LIMBO, 2),
+                a.card(self._LANDED, lands_as, destination["zoneId"], 2),
+            ],
+            annotations=[
+                *resolution,
+                a.annotation(
+                    100,
+                    ["ObjectIdChanged"],
+                    affector=2,
+                    affected=[self._ON_STACK],
+                    orig_id=self._ON_STACK,
+                    new_id=self._LANDED,
+                ),
+                a.annotation(
+                    101,
+                    ["ZoneTransfer"],
+                    affector=2,
+                    affected=[self._LANDED],
+                    zone_src=a.STACK,
+                    zone_dest=destination["zoneId"],
+                    category=category,
+                ),
+            ],
+        )
+        return [a.gre_line(held), a.gre_line(cast), a.gre_line(leave)]
+
+    @pytest.mark.parametrize(
+        ("category", "destination", "expected"),
+        [
+            ("Resolve", a.zone(a.EXILE, "Exile", []), "T5 Stomp resolved"),
+            (
+                "Countered",
+                a.zone(a.GRAVEYARD_2, "Graveyard", [], owner=2),
+                "T5 Stomp was countered",
+            ),
+        ],
+        ids=["resolved-into-exile", "countered-into-the-graveyard"],
+    )
+    def test_an_adventure_is_named_as_the_half_that_was_cast(
+        self, read, opening, category, destination, expected
+    ):
+        lines = self._cast_then_leave_the_stack(
+            card=a.ADVENTURER,
+            held_in=a.zone(a.HAND_2, "Hand", [201, 202], owner=2),
+            spell=a.ADVENTURE,
+            lands_as=a.ADVENTURER,
+            category=category,
+            destination=destination,
+        )
+
+        assert read([*opening, *lines]).recent_events == ["T5 you cast Stomp", expected]
+
+    def test_an_ordinary_spell_reads_as_before(self, read, opening):
+        lines = self._cast_then_leave_the_stack(
+            card=a.GIANT_GROWTH,
+            held_in=a.zone(a.HAND_2, "Hand", [201, 202], owner=2),
+            spell=a.GIANT_GROWTH,
+            lands_as=a.GIANT_GROWTH,
+            category="Resolve",
+            destination=a.zone(a.GRAVEYARD_2, "Graveyard", [], owner=2),
+        )
+
+        assert read([*opening, *lines]).recent_events == [
+            "T5 you cast Giant Growth",
+            "T5 Giant Growth resolved",
+        ]
+
+    def test_the_creature_cast_from_exile_after_its_adventure_reads_as_before(self, read, opening):
+        lines = self._cast_then_leave_the_stack(
+            card=a.ADVENTURER,
+            held_in=a.zone(a.EXILE, "Exile", []),
+            spell=a.ADVENTURER,
+            lands_as=a.ADVENTURER,
+            category="Resolve",
+            destination=a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 310]),
+        )
+
+        assert read([*opening, *lines]).recent_events == [
+            "T5 you cast Bonecrusher Giant",
+            "T5 Bonecrusher Giant resolved",
+        ]
+
+    def test_a_spell_hidden_on_the_stack_is_named_as_it_lands(self, read, opening):
+        # A face-down spell: the stack object has no number this player is shown, so the name
+        # comes from where it lands, as it did before.
+        lines = self._cast_then_leave_the_stack(
+            card=a.BEAR,
+            held_in=a.zone(a.HAND_2, "Hand", [201, 202], owner=2),
+            spell=0,
+            lands_as=a.BEAR,
+            category="Resolve",
+            destination=a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 310]),
+        )
+
+        assert read([*opening, *lines]).recent_events == [
+            "T5 you cast Grizzly Bears",
+            "T5 Grizzly Bears resolved",
+        ]
+
+
 class TestTheEndOfTheGame:
     def _conceded(self, winner: int) -> str:
         over = a.game_state(
