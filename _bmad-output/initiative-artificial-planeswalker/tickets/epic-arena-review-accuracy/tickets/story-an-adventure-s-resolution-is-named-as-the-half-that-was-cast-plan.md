@@ -3,7 +3,7 @@ title: "An adventure's resolution is named as the half that was cast"
 type: 'bugfix'
 ticket: 4
 created: '2026-12-04'
-status: 'built'
+status: 'done'
 baseline_revision: '61fe5c76717fcd6509236d6a0f3aae7e92cfa9ad'
 route: 'oneshot'
 route_source: 'auto'

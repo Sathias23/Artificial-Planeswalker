@@ -3,7 +3,7 @@ title: "A game Arena summarized at the end still reads as finished"
 type: 'bugfix'
 ticket: 5
 created: '2026-12-04'
-status: 'in-review'
+status: 'done'
 baseline_revision: '61fe5c76717fcd6509236d6a0f3aae7e92cfa9ad'
 route: 'full'
 route_source: 'auto'
