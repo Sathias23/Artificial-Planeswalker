@@ -134,6 +134,9 @@ class GameTracker:
 
     ``events`` is every event of that game, oldest first. It is not capped: a game runs to a few
     hundred events, and how many of them an agent is shown is the snapshot's decision.
+
+    ``summarized`` counts the batches of that game the client logged as a summary instead of
+    their messages; ``room`` is the latest match-room announcement, of whichever match.
     """
 
     def __init__(self) -> None:
@@ -150,6 +153,7 @@ class GameTracker:
         self.players: dict[int, dict[str, Any]] = {}
         self.pending: PendingRequest | None = None
         self.game_state_id: int | None = None
+        self.summarized = 0
         self.events.clear()
         self._reset_board()
 
@@ -170,6 +174,15 @@ class GameTracker:
         room = event.get("gameRoomInfo") if isinstance(event, dict) else None
         if isinstance(room, dict):
             self.room = room
+
+    def note_summarized(self) -> None:
+        """Record that the client logged one batch of this game's messages as a summary.
+
+        The client does this instead of logging the batch's JSON when a state in it is too large,
+        so whatever the batch held (the board's changes, its events, the end of the game) is not
+        in the log at all.
+        """
+        self.summarized += 1
 
     def feed_gre(self, document: dict[str, Any]) -> None:
         """Apply one logged engine-to-client event (a batch of messages)."""
