@@ -1,4 +1,4 @@
-# epic-arena-review-accuracy: one entry per ticket, in build order. Entries 1 and 2 both edit src/arena/tracker.py, so they form one ordered lane; the spike changes no code.
+# epic-arena-review-accuracy: one entry per ticket, in build order. Entries 1 and 2 both edit src/arena/tracker.py, so they form one ordered lane; entries 4 and 5 were added after the spike's first game (2026-12-04) and touch separate parts of src/arena/, so they can run in parallel; the spike changes no code.
 
 [[entry]]
 id = 1
@@ -25,11 +25,35 @@ risk = "low"
 references = ["evidence — _bmad-output/initiative-artificial-planeswalker/tickets/epic-arena-review-accuracy/arena-review-evidence.md, rows #11/#16 turn labels and #16"]
 
 [[entry]]
+id = 4
+type = "story"
+title = "An adventure's resolution is named as the half that was cast"
+description = "Names an adventure spell's resolve event after the half that was cast, as its cast event already is. On 0.9.0 a review reads \"you cast Capsizing Wave\" then \"Sword Coast Serpent resolved\": the card has left the stack by the time it resolves, so the resolve takes the card's main name, and a reader sees a creature resolve that was never cast."
+verify = "A synthetic log with an adventure half cast and resolved, and the card exiled on its adventure, reads through read_game_state with the half's name on both the cast and the resolve line; an ordinary spell's resolve line and a creature cast from exile are unchanged."
+covers = ["R8"]
+after = []
+hitl = false
+risk = "low"
+references = ["source — C:/Users/Sathias/Ideas/magic-the-gathering/tool-issues.md (the operator's tool-issues log, outside the repo), issues 10 and 21 (re-read with 0.9.0)"]
+
+[[entry]]
+id = 5
+type = "story"
+title = "A game Arena summarized at the end still reads as finished"
+description = "Ends the game with its result from Arena's match-completed message when the final game state never reached the log as JSON, and warns that events are missing whenever the log holds Arena's \"Message summarized\" line. Today such a game reads as in progress with no result, frozen at the last full state (tool-issues #20: a final state of 86 objects and 256 annotations was summarized, and only MatchGameRoomStateType_MatchCompleted with winningTeamId and ResultReason_Game was left)."
+verify = "A synthetic log whose last game state is a summarized line followed by MatchGameRoomStateType_MatchCompleted reads through read_game_state as not in progress, with the result from winningTeamId and a warning that events are missing; a normally ended game reads as today with no warning."
+covers = ["R9"]
+after = []
+hitl = false
+risk = "medium"
+references = ["source — C:/Users/Sathias/Ideas/magic-the-gathering/tool-issues.md (the operator's tool-issues log, outside the repo), issue 20, the log shape"]
+
+[[entry]]
 id = 3
 type = "spike"
-title = "Re-check issues 3, 9, 10 and 13 on the fixed build"
-description = "Brad plays games on a build with entries 1 and 2 and keeps each Player.log; the review of each game is checked for a mass library exile (#3), a doubled trigger or resolve (#9), an adventure half cast (#10), sacrificed lands and Sylvan Library draws (#13) and an activated ability that was missing, such as Emry, Lurker of the Loch's (#11); any undo the games happen to hold is checked against entry 1's rollback rule. Each issue gets a verdict in this epic's Notes: fixed, or a new ticket in this epic carrying the log evidence reduced to message shapes. Waits on it: the epic's closure."
-verify = "Each of issues 3, 9, 10 and 13 has a dated verdict line in the epic's Notes, and each one still open has a ticket."
+title = "Re-check issues 3, 9, 10, 13 and 19 on the fixed build"
+description = "Brad plays games on a build with entries 1 and 2 and keeps each Player.log; the review of each game is checked for a mass library exile (#3), a doubled trigger or resolve (#9), an adventure half cast (#10), sacrificed lands and Sylvan Library draws (#13), a turn's missing \"turn begins\" line (#19) and an activated ability that was missing, such as Emry, Lurker of the Loch's (#11); any undo the games happen to hold is checked against entry 1's rollback rule. Each issue gets a verdict in this epic's Notes: fixed, or a new ticket in this epic carrying the log evidence reduced to message shapes. Waits on it: the epic's closure."
+verify = "Each of issues 3, 9, 10, 13 and 19 has a dated verdict line in the epic's Notes, and each one still open has a ticket."
 covers = ["R7"]
 after = [1, 2]
 hitl = true
