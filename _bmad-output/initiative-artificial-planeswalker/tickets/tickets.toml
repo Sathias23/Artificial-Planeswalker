@@ -17,6 +17,13 @@ description = "read_game_state reports every cast, resolution and ability under 
 covers = []
 
 [[epic]]
+id = 13
+slug = "epic-arena-review-decisions"
+title = "Arena game reviews show the decisions"
+description = "read_game_state shows the decisions a post-game review judges: every attack and block with what stayed home, the target of every spell and ability, each mulligan and opening hand, and the phase of each event, so the operator's workaround scripts are no longer needed."
+covers = []
+
+[[epic]]
 id = 12
 slug = "epic-companion-game-review"
 title = "Game reviews point at the mistake in the companion"

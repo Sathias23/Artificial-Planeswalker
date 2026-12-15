@@ -1,0 +1,56 @@
+# epic-arena-review-decisions: one entry per story, in build order. Every story edits src/arena/ (the tracker, the snapshot and the log reader), so they form one ordered lane.
+
+[[entry]]
+id = 3
+type = "story"
+title = "Reviews show every attack, who stayed home and every block"
+description = "read_game_state records each attacker and what it attacked, the operator's creatures that could have attacked and stayed home, and each block with the creatures that could have blocked. The operator's best review findings so far (a missed lethal turn, a planeswalker attack choice, a declined block) came from a script reading these from Player.log."
+verify = "A synthetic log with an attack on the opponent and on a planeswalker, a creature that stayed home, an All Attack declaration and a block decision reads through read_game_state with each attacker and recipient, the stay-home creature, the All Attack attackers, and the blocks and possible blockers named."
+covers = ["E13-REQ-01", "E13-REQ-02", "E13-REQ-03", "E13-REQ-04"]
+invariants = ["INV-1", "INV-2"]
+after = []
+hitl = false
+risk = "medium"
+references = ["source — C:/Users/Sathias/Ideas/magic-the-gathering/tool-issues.md (outside the repo), issue 24 and the Chulane, Ajani Resolute, Hei Bai and Sauron games", "evidence — C:/Users/Sathias/Ideas/magic-the-gathering/tools/arena_attacks.py (outside the repo): GREMessageType_DeclareAttackersReq (attackers, legalDamageRecipients), answered by ClientMessageType_DeclareAttackersResp (selectedAttackers, selectedDamageRecipient, or autoDeclare true with no ids) and closed by SubmitAttackersReq; a turn with no attack has no answer. Blocks: GREMessageType_DeclareBlockersReq (blockers), answered by ClientMessageType_SubmitBlockersReq"]
+notes = ["The reader has only parsed messages from Arena to the client; the attack and block answers are the client's own messages in the same log."]
+refine = true
+
+[[entry]]
+id = 1
+type = "story"
+title = "Event lines name each target, fizzle and colour choice"
+description = "Every cast and ability line names its targets, a spell that fizzled says so, and a colour chosen for an effect is recorded."
+verify = "A synthetic log with targeted spells, abilities and triggers, a fizzle and a colour choice reads through read_game_state with each target, the fizzle and the colour named; an untargeted line is unchanged."
+covers = ["E13-REQ-05", "E13-REQ-06", "E13-REQ-07"]
+invariants = ["INV-1", "INV-2"]
+after = [3]
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Reviews show mulligans, opening hands and whose card moved"
+description = "Each mulligan and keep is recorded for both players, the operator's opening hands are listed, and every zone-move line names whose card it is."
+verify = "A synthetic log with a mulligan by each player reads through read_game_state with both mulligans and kept sizes, the operator's hands and an owner on every zone move; the opponent's cards stay hidden."
+covers = ["E13-REQ-08", "E13-REQ-09", "E13-REQ-10"]
+invariants = ["INV-1", "INV-2"]
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Every event carries its phase and step"
+description = "Each event is tagged with the phase and step it happened in beside its turn, so a review can tell a cast before combat from one at beginning of combat."
+verify = "A synthetic log with casts in main phase 1, at beginning of combat and in main phase 2 reads through read_game_state with each event tagged with its phase and step; a sorcery-speed cast logged before the step update reads as main phase 1."
+covers = ["E13-REQ-11"]
+invariants = ["INV-2"]
+after = [2]
+hitl = false
+risk = "low"
+references = ["evidence — C:/Users/Sathias/Ideas/magic-the-gathering/tools/arena_cast_phases.py (outside the repo): turnInfo phase and step; a main phase has no step, so drop the stale one; a cast annotation can arrive before the turnInfo update, so a draw-step sorcery-speed cast is really main phase 1", "source — C:/Users/Sathias/Ideas/magic-the-gathering/tool-issues.md (outside the repo), the Vivi Ornitier and Ajani Resolute games"]
+refine = true

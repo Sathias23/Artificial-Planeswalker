@@ -1,7 +1,7 @@
 ---
 id: 5
 type: bug
-title: "Earthbend's return trigger is named as an unknown card"
+title: "Emblems, boons and delayed triggers show as unknown cards"
 parent: none
 covers: []
 after: []
@@ -12,7 +12,7 @@ risk: low
 severity: P3
 ---
 
-# Earthbend's return trigger is named as an unknown card
+# Emblems, boons and delayed triggers show as unknown cards
 
 ## Description
 
@@ -20,9 +20,10 @@ When an earthbent permanent leaves the battlefield, the review shows its return 
 
 ## Reproduction
 
-1. Play a game where an earthbent land or artifact is removed (2026-12-03: Swords to Plowshares on an earthbent Sunpetal Grove, Atraxa vs Toph, the First Metalbender), then call `read_game_state`.
-2. Actual: "unknown card #5 ability (you): Return that land to the battlefield tapped under your control", the same for the opponent's earthbent Solemn Simulacrum, The Great Henge and The Mightstone and Weakstone.
-3. Expected: the line names the source, such as "Solid Ground (earthbend) ability: return Sunpetal Grove…".
+1. On 0.9.1, three more objects with no card of their own read the same way: Sephiroth's Super Nova emblem ("unknown card #2" in the opponent's command zone and as the source of its drains, 2026-12-12), Professor Dellian Fel's emblem (the operator's command zone, 2026-12-13) and Tenacious Pup's boon ("unknown card #6 ability", 2026-12-10).
+2. Play a game where an earthbent land or artifact is removed (2026-12-03: Swords to Plowshares on an earthbent Sunpetal Grove, Atraxa vs Toph, the First Metalbender), then call `read_game_state`.
+3. Actual: "unknown card #5 ability (you): Return that land to the battlefield tapped under your control", the same for the opponent's earthbent Solemn Simulacrum, The Great Henge and The Mightstone and Weakstone.
+4. Expected: the line names the source, such as "Solid Ground (earthbend) ability: return Sunpetal Grove…".
 
 ## Cause Hypothesis
 
@@ -33,7 +34,7 @@ The delayed trigger carries a grpId of its own that Arena's card database, which
 1. **A delayed trigger is named from its source**
    **Given** a log where a delayed trigger's own id is not in the card database but its source or the card it affects is known
    **When** `read_game_state` reads it
-   **Then** the line names that card instead of "unknown card #N", and no unknown-card warning is raised for it
+   **Then** the line, and an emblem in a command zone, names that card ("Sephiroth's emblem", "Tenacious Pup's boon") instead of "unknown card #N", and no unknown-card warning is raised for it
    **And** a hidden card, such as a face-down card, stays hidden
 2. **Tests cover the condition found and fixed**
    **Given** the test suite
@@ -54,3 +55,4 @@ The delayed trigger carries a grpId of its own that Arena's card database, which
 
 - Decision: 2026-12-04, Brad: a minor review gap found after epic-arena-review-accuracy's first spike game; kept out of that epic and parked here.
 - Not a bug (issue 17): "unknown card #3 was exiled" in the same game was a face-down card, hidden information. Behaviour is tested through `read_game_state` on a synthetic log (`tests/fixtures/arena.py`); a real `Player.log` is never committed.
+- Decision: 2026-12-16, Brad: widened to emblems and boons, the same unknown-card fallback.

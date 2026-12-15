@@ -1,28 +1,28 @@
 ---
 id: 4
 type: bug
-title: "A declined \"may\" trigger reads as two triggers with no outcome"
+title: "Reviews repeat some events, and a declined trigger shows no outcome"
 parent: none
 covers: []
 after: []
 assignee: ""
 refined: false
 hitl: false
-risk: low
-severity: P3
+risk: medium
+severity: P2
 ---
 
-# A declined "may" trigger reads as two triggers with no outcome
+# Reviews repeat some events, and a declined trigger shows no outcome
 
 ## Description
 
-When a player declines an optional trigger, `read_game_state` lists the trigger, sometimes twice in a row, and nothing after it says it was declined. A reader cannot tell a declined trigger from a missed event, or one trigger from two. The review should show the trigger once, with its outcome.
+`read_game_state` sometimes lists one event twice: a trigger, a spell resolving, a loyalty change or a counter. A doubled counter makes a review's arithmetic wrong. Separately, when a player declines an optional trigger, nothing after it says so, and a reader cannot tell a declined trigger from a missed event. Each event should appear once, and a declined trigger should say it was declined.
 
 ## Reproduction
 
 1. Play an Arena game in which a "may" trigger is declined, then call `read_game_state` on the finished game.
 2. Actual (0.8.0, 2026-11-29): Tidus, Yuna's Guardian's beginning-of-combat trigger appears twice in a row on turn 7, with no counter move after either. Actual (0.9.0, 2026-12-04): one of two Rydia landfall triggers was declined on turn 10, and nothing says so.
-3. Also seen on 0.8.0: "Grave Researcher resolved" listed twice for a single cast.
+3. Also seen on 0.8.0: "Grave Researcher resolved" listed twice for a single cast. On 0.9.1 (2026-12-05 to 12-13): "Fencing Ace resolved" twice; Ajani Steadfast's "resolved" and "got 4 Loyalty" twice; "Marwyn got 1 +1/+1 counter" twice for one trigger, which made the review's power arithmetic wrong (Shang-Chi game: logged counters total 5, Marwyn's 7 combat damage fits 4).
 4. Expected: the trigger appears once, followed by its outcome ("declined" or its effect).
 
 ## Cause Hypothesis
@@ -55,3 +55,4 @@ The trigger's ability object is announced in more than one game state while the 
 
 - Decision: 2026-12-04, Brad: a minor review gap found after epic-arena-review-accuracy's first spike game; kept out of that epic and parked here.
 - Open question: which message carries the decline (an annotation, the player's response, or only the ability leaving the stack); settle from a captured log reduced to message shapes before building. Behaviour is tested through `read_game_state` on a synthetic log (`tests/fixtures/arena.py`); a real `Player.log` is never committed.
+- Decision: 2026-12-16, Brad: raised to P2 and risk medium after the 0.9.1 reviews; duplicates now break counts, not only readability. Built before epic-arena-review-decisions.
