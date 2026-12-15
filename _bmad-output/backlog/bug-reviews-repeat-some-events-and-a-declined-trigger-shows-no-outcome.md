@@ -31,19 +31,20 @@ The trigger's ability object is announced in more than one game state while the 
 
 ## Acceptance Criteria
 
-1. **A declined trigger reads once, as declined**
-   **Given** a log where an optional trigger is put on the stack and the player declines it
+1. **Each event reads once**
+   **Given** a log where Arena sends a state's annotations a second time under the same ids (an undo's full state resends the annotations of the state it restores)
    **When** `read_game_state` reads it
-   **Then** the trigger appears once, followed by a line saying it was declined
-   **And** an accepted trigger and a spell resolving appear once each, as today
+   **Then** each event those annotations report appears once
+   **And** the events of the states the undo rolls back are still dropped, and an annotation id they used is recorded again if a later annotation reuses it
+   **And** an event that happens twice (a trigger firing twice, two annotations under two ids) still appears twice
 2. **Tests cover the condition found and fixed**
    **Given** the test suite
    **When** it runs
    **Then** a test that fails on the defect and passes on the fix covers the reproduction, and one covers each related case the fix touched
-3. **Or: no change is needed, with proof**
-   **Given** the reproduction
-   **When** it is run on the current code
-   **Then** the expected behavior already holds, or the report was mistaken, with the evidence recorded in Notes — this supersedes 1 and 2
+3. **A declined trigger stays an open question**
+   **Given** that no log captured so far holds a declined optional trigger
+   **When** this ticket is built
+   **Then** what the logs do show is recorded in Notes and no "declined" line is guessed at; a decline needs its own ticket once a log with one is captured
 
 ## References
 
@@ -56,3 +57,7 @@ The trigger's ability object is announced in more than one game state while the 
 - Decision: 2026-12-04, Brad: a minor review gap found after epic-arena-review-accuracy's first spike game; kept out of that epic and parked here.
 - Open question: which message carries the decline (an annotation, the player's response, or only the ability leaving the stack); settle from a captured log reduced to message shapes before building. Behaviour is tested through `read_game_state` on a synthetic log (`tests/fixtures/arena.py`); a real `Player.log` is never committed.
 - Decision: 2026-12-16, Brad: raised to P2 and risk medium after the 0.9.1 reviews; duplicates now break counts, not only readability. Built before epic-arena-review-decisions.
+- Decision: 2026-12-16, build: ACs tightened before building. AC 1 now asks for each event once, from the cause found below, instead of the declined-trigger line; the decline moves to AC 3 as an open question (Brad's brief: record findings, don't guess); the old AC 3 (no change needed) is dropped, since a defect was found.
+- Finding: 2026-12-16, build, on the operator's `Player-prev.log` (2026-12-15, three games), reduced to message shapes: the repeats come from an undo, not from a queued state. An undo's full state (`type: GameStateType_Full`, `update: GameStateUpdate_Undo`, `gameStateId` 188, `prevGameStateId` 186) carried all 7 transient annotations of state 186 (`ResolutionStart`, `ResolutionComplete`, three `LayeredEffectCreated`, `ZoneTransfer` with category `Resolve`, `AttachmentCreated`) under the same ids with identical content, and the tracker recorded the `Resolve` a second time ("… resolved" twice). State 187 was never logged, and annotation ids continued from 511 after the undo, so this sample shows no id reuse. This fits every 0.9.1 report: the last state before a cancelled cast is resent, so a resolve, a planeswalker's entering loyalty (Ajani Steadfast's resolve and "+4" share one state) or a trigger's counter doubles. The 0.9.1 games' own logs had rotated away, so those exact games were not re-read.
+- Finding: 2026-12-16, build: the queued-state hypothesis is not supported. None of the 25 `QueuedGameStateMessage` states across `Player.log` and `Player-prev.log` repeats an annotation id. The fix keys on annotation id in any message, so a queued repeat would also be caught.
+- Open question: 2026-12-16, build, the declined trigger: neither log holds one. Both logs hold 8 `GREMessageType_OptionalActionMessage` prompts (`optionalActionMessage.sourceId`, `optionalActionTypes: [CardMechanicType_ZoneTransfer]`, `allowCancel: AllowCancel_No`), all commander moves, each answered by the client's outgoing `ClientMessageType_OptionalActionResp` with `optionalResp.response: OptionResponse_Allow_Yes`. The answer is only in that outgoing message, which is pretty-printed across lines and which the reader does not parse; whether a decline (presumably another `OptionResponse_*` value) leaves any trace in the engine's next state is unknown. Tidus's "may move a counter" may also ask through targets rather than an optional action. Capture a game with a declined "may" trigger before ticketing it.
