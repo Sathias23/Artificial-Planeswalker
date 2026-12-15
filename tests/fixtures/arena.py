@@ -24,6 +24,14 @@ ADVENTURER, ADVENTURE = 109, 110
 UNKNOWN_CARD = 999
 BEAR_TRIGGER, EQUIP_ABILITY = 9001, 9002
 WALKER_PLUS, WALKER_MINUS, WALKER_ULTIMATE = 9004, 9005, 9006
+# A trigger longer than an event line used to hold, its deciding clause last. It is in the
+# abilities table only, so no card's rules text changes.
+LONG_TRIGGER = 9008
+LONG_TRIGGER_TEXT = (
+    "Whenever equipped creature attacks, create a 1/1 white Spirit creature token with flying "
+    "that's tapped and attacking. At the beginning of the next end step, sacrifice that token. "
+    "If equipped creature is legendary, instead create two of those tokens."
+)
 
 
 def connect(seat: int) -> dict[str, Any]:
@@ -303,6 +311,7 @@ def build_card_database(
         48: "You control target player during that player's next turn.",
         49: "When this Siege enters, you gain 4 life.",
         50: "+1/+1",
+        51: LONG_TRIGGER_TEXT,
         60: "Choose targets.",
         61: "Would you like to mulligan to {1, NumberOfCards} card(s)?",
         62: "#Deprecated PromptMessage_ActionsAvailableReq",
@@ -339,6 +348,7 @@ def build_card_database(
         (WALKER_MINUS, 47, "-3"),
         (WALKER_ULTIMATE, 48, "-7"),
         (9007, 49, None),
+        (LONG_TRIGGER, 51, None),
     ]
     connection = sqlite3.connect(path)
     try:

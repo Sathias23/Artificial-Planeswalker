@@ -578,6 +578,28 @@ class TestRecentEvents:
             "T5 Grizzly Bears ability (you): When Grizzly Bears enters, you gain 1 life."
         ]
 
+    def test_a_long_ability_reads_whole_on_its_event_line(self, read, opening):
+        trigger = a.card(
+            401,
+            a.LONG_TRIGGER,
+            a.STACK,
+            2,
+            type="GameObjectType_Ability",
+            objectSourceGrpId=a.EQUIPMENT,
+        )
+        diff = a.game_state(
+            2,
+            2,
+            gameObjects=[trigger],
+            annotations=[
+                a.annotation(60, ["AbilityInstanceCreated"], affector=214, affected=[401])
+            ],
+        )
+
+        assert read([*opening, a.gre_line(diff)]).recent_events == [
+            f"T5 Bonesplitter ability (you): {a.LONG_TRIGGER_TEXT}"
+        ]
+
 
 class TestEveryStateArenaSends:
     """Arena delivers some states late, as queued messages, and an undo takes a cast back."""

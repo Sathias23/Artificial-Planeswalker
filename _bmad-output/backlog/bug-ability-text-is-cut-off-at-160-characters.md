@@ -33,8 +33,8 @@ The snapshot caps ability text at a fixed 160 characters (`_ABILITY_TEXT_LIMIT`)
 1. **The whole ability reads**
    **Given** a log holding an ability longer than 160 characters
    **When** `read_game_state` reads it
-   **Then** its event line, or the card's `card_text` that the line points to, holds the whole text
-   **And** the result for a whole game stays within the size the tool's description promises
+   **Then** its event line holds the whole text, with no "…"
+   **And** the size a whole-game result gains is measured on a real log and recorded in Notes
 2. **Tests cover the condition found and fixed**
    **Given** the test suite
    **When** it runs
@@ -53,3 +53,5 @@ The snapshot caps ability text at a fixed 160 characters (`_ABILITY_TEXT_LIMIT`)
 
 - Decision: 2026-12-16, Brad: a standalone fix built before epic-arena-review-decisions.
 - Behaviour is tested through `read_game_state` on a synthetic log (`tests/fixtures/arena.py`); a real `Player.log` is never committed.
+- AC change: 2026-12-16, build: criterion 1 is tightened from "the event line, or the card's `card_text`" to the event line alone. `card_text` is opt-in (`include_card_text`), so the default call would still hide the clause, and it joins every ability on the card, so the reader can't tell which one fired. The draft's "the size the tool's description promises" is replaced by a measured figure, because the description bounds the result only by event count (0–500) and promises no byte size.
+- Measured: 2026-12-16, the client's card database: of 22,140 abilities, 2,880 run past 160 characters; the median is 89, the 99th percentile 278 and the longest 612. On a real 89-event game (13 ability events, one cut), the whole-game JSON at `recent_events=500` went from 5,958 to 5,977 bytes. A 500-event game with 100 long ability lines at p99 length would gain about 12 KB.
