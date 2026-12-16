@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-16
+
 ### Fixed
 
 - **An undo no longer doubles the events just before it.** Cancelling a cast makes Arena
@@ -703,7 +705,8 @@ Initial public release.
   action: `setup.py` imports the card database into the central directory
   automatically (the semantic index is built separately, see Added).
 
-[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.8.0
