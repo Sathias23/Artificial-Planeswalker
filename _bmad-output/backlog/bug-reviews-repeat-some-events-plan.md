@@ -3,7 +3,7 @@ title: 'Arena reviews record each event once'
 type: bugfix
 ticket: '4'
 created: '2026-12-16'
-status: in-review
+status: done
 baseline_revision: '3df6ffa6feec605caff95fe8ab57ddcd2b5b3b56'
 route: oneshot
 route_source: auto

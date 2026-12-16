@@ -3,7 +3,7 @@ title: 'Ability text in game reviews reads whole'
 type: bugfix
 ticket: '10'
 created: '2026-12-16'
-status: in-review
+status: done
 baseline_revision: '3df6ffa6feec605caff95fe8ab57ddcd2b5b3b56'
 route: oneshot
 route_source: auto
