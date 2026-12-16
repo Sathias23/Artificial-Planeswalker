@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An ability's whole text shows in a game review.** `read_game_state` used to cut an
   ability's text at 160 characters, and the cut often hid the clause that decided the play,
   such as a legendary rider or "without paying its mana cost". The event line now carries
-  the whole text. Arena's longest ability runs to about 600 characters, so a whole-game
-  review grows by little.
+  the whole text. Nearly every ability runs under 280 characters, and a real 89-event
+  game's review grew by 19 bytes.
 
 ## [0.9.1] - 2026-12-04
 

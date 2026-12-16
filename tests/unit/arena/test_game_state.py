@@ -579,6 +579,8 @@ class TestRecentEvents:
         ]
 
     def test_a_long_ability_reads_whole_on_its_event_line(self, read, opening):
+        # Longer than the 160 characters an event line used to cut ability text at.
+        assert len(a.LONG_TRIGGER_TEXT) > 160
         trigger = a.card(
             401,
             a.LONG_TRIGGER,

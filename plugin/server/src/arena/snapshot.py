@@ -635,7 +635,7 @@ class SnapshotBuilder:
             return f"{prefix}{who or 'a player'} created a {card or 'token'} token"
         if event.kind == "ability":
             # The whole text, never cut: a modal or legendary clause that decides the play often
-            # comes last, and even Arena's longest ability (about 600 characters) costs little.
+            # comes last.
             ability = self._cards.ability_text(event.ability_id, card)
             detail = f": {ability}" if ability else ""
             return f"{prefix}{card or 'a card'} ability ({who or 'a player'}){detail}"
