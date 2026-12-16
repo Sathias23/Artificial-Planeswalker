@@ -11,6 +11,8 @@ The one thing it interprets is the transient annotations on each message (a spel
 dealt), because the objects they refer to can be gone by the next message. Those become
 :class:`GameEvent` records, kept as ids so that naming stays the snapshot's job, and tagged with
 the state they came from so that an undo can take back the events of the states it rolls back.
+Each annotation is recorded once: an undo resends the annotations of the state it restores, under
+the ids they already had.
 
 The log format is undocumented, so every container is checked before it is walked: a field that
 is ``null`` or the wrong type where a list or an object was expected is treated as absent.
@@ -156,6 +158,9 @@ class GameTracker:
         self.game_state_id: int | None = None
         self.summarized = 0
         self.events.clear()
+        # Each annotation read for events, by id, with the game state it was read in, so that
+        # one sent again is not recorded twice.
+        self._recorded: dict[int, int] = {}
         self._reset_board()
 
     def _reset_board(self) -> None:
@@ -237,6 +242,12 @@ class GameTracker:
                     for event in self.events
                     if event.game_state_id is None or event.game_state_id <= rolled_back_to
                 ]
+                # Forget the rolled-back annotations too, in case the engine reuses their ids.
+                self._recorded = {
+                    annotation_id: recorded_in
+                    for annotation_id, recorded_in in self._recorded.items()
+                    if recorded_in <= rolled_back_to
+                }
         elif self.pending is not None and game_state_id > self.pending.game_state_id:
             # The engine only moves on once the decision has been answered.
             self.pending = None
@@ -287,6 +298,13 @@ class GameTracker:
         for annotation in annotations:
             if _starts_turn(annotation):
                 turn = new_turn
+            event_source = annotation.get("id")
+            if isinstance(event_source, int):
+                if event_source in self._recorded:
+                    # An undo's full state resends the restored state's annotations, ids and
+                    # all; their events are already recorded.
+                    continue
+                self._recorded[event_source] = game_state_id
             self._record_events(annotation, turn, renames)
         for instance_id in _ints(state.get("diffDeletedInstanceIds")):
             self.objects.pop(instance_id, None)

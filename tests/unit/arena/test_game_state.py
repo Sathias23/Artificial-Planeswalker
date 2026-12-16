@@ -718,6 +718,8 @@ class TestEveryStateArenaSends:
         )
         return a.gre_line(gain)
 
+    _BEAR_CAST_ANNOTATION = 81
+
     def _you_cast_a_bear(self, game_state_id: int) -> str:
         cast = a.game_state(
             game_state_id,
@@ -727,7 +729,7 @@ class TestEveryStateArenaSends:
             diffDeletedInstanceIds=[202],
             annotations=[
                 a.annotation(
-                    81,
+                    self._BEAR_CAST_ANNOTATION,
                     ["ZoneTransfer"],
                     affector=2,
                     affected=[410],
@@ -769,6 +771,105 @@ class TestEveryStateArenaSends:
         assert [card.name for card in result.you.hand] == ["Giant Growth", "Grizzly Bears"]
         assert result.stack == []
 
+    def _your_bear_resolves_with_a_counter(self) -> list[dict]:
+        """A creature spell resolving and entering with a counter: one state's annotations."""
+        return [
+            a.annotation(
+                83,
+                ["ZoneTransfer"],
+                affector=2,
+                affected=[213],
+                zone_src=a.STACK,
+                zone_dest=a.BATTLEFIELD,
+                category="Resolve",
+            ),
+            a.annotation(
+                84,
+                ["CounterAdded"],
+                affector=213,
+                affected=[213],
+                counter_type=1,
+                transaction_amount=1,
+            ),
+        ]
+
+    def test_an_undo_resending_the_restored_states_events_lists_them_once(self, read, opening):
+        # The engine's undo state carries the annotations of the state it restores, with the
+        # same ids (seen in a real log: undo state 188 resent all of state 186's annotations).
+        resolve = a.game_state(2, 2, annotations=self._your_bear_resolves_with_a_counter())
+        undo = opening_state(
+            game_state_id=4,
+            update="GameStateUpdate_Undo",
+            prevGameStateId=2,
+            annotations=self._your_bear_resolves_with_a_counter(),
+        )
+        lines = [*opening, a.gre_line(resolve), self._you_cast_a_bear(3), a.gre_line(undo)]
+
+        assert read(lines).recent_events == [
+            "T5 Grizzly Bears resolved",
+            "T5 Grizzly Bears got 1 +1/+1 counter(s)",
+        ]
+
+    def test_an_annotation_id_freed_by_an_undo_is_recorded_when_reused(self, read, opening):
+        # The cast at state 3 used this annotation id and the undo took it back, so a later
+        # annotation under the same id is news, not a repeat.
+        play_land = a.game_state(
+            5,
+            2,
+            annotations=[
+                a.annotation(
+                    self._BEAR_CAST_ANNOTATION,
+                    ["ZoneTransfer"],
+                    affector=2,
+                    affected=[212],
+                    zone_src=a.HAND_2,
+                    zone_dest=a.BATTLEFIELD,
+                    category="PlayLand",
+                )
+            ],
+        )
+        lines = [
+            *opening,
+            self._you_cast_a_bear(3),
+            self._undo_to(4, prev_game_state_id=2),
+            a.gre_line(play_land),
+        ]
+
+        assert read(lines).recent_events == ["T5 you played Forest"]
+
+    def test_a_trigger_that_fires_twice_lists_twice(self, read, opening):
+        # Two firings are two annotations, under two ids, so both are kept.
+        def fires(game_state_id: int, annotation_id: int, instance_id: int) -> str:
+            trigger = a.card(
+                instance_id,
+                a.BEAR_TRIGGER,
+                a.STACK,
+                2,
+                type="GameObjectType_Ability",
+                objectSourceGrpId=a.BEAR,
+            )
+            state = a.game_state(
+                game_state_id,
+                2,
+                gameObjects=[trigger],
+                annotations=[
+                    a.annotation(
+                        annotation_id,
+                        ["AbilityInstanceCreated"],
+                        affector=213,
+                        affected=[instance_id],
+                    )
+                ],
+            )
+            return a.gre_line(state)
+
+        events = read([*opening, fires(2, 85, 401), fires(3, 86, 402)]).recent_events
+
+        assert (
+            events
+            == ["T5 Grizzly Bears ability (you): When Grizzly Bears enters, you gain 1 life."] * 2
+        )
+
     def test_a_full_state_that_is_not_an_undo_keeps_every_event(self, read, opening):
         # A reconnect resends the whole board too, but takes nothing back.
         resend = opening_state(game_state_id=4, update="GameStateUpdate_SendAndRecord")
@@ -776,6 +877,24 @@ class TestEveryStateArenaSends:
         lines = [*opening, self._you_gain_one_life(2), self._you_cast_a_bear(3), a.gre_line(resend)]
 
         assert read(lines).recent_events == ["T5 you gained 1 life", "T5 you cast Grizzly Bears"]
+
+    def test_a_full_state_that_resends_an_annotation_lists_its_event_once(self, read, opening):
+        # Any state that sends an annotation id again repeats an event already recorded.
+        resend = opening_state(
+            game_state_id=3,
+            update="GameStateUpdate_SendAndRecord",
+            annotations=[a.annotation(80, ["ModifiedLife"], affector=213, affected=[2], life=1)],
+        )
+
+        lines = [*opening, self._you_gain_one_life(2), a.gre_line(resend)]
+
+        assert read(lines).recent_events == ["T5 you gained 1 life"]
+
+    def test_a_new_game_records_an_annotation_id_the_last_game_used(self, read, opening):
+        # Each game numbers its annotations afresh, so game one's ids are no repeats in game two.
+        lines = [*opening, self._you_cast_a_bear(3), *opening, self._you_cast_a_bear(3)]
+
+        assert read(lines).recent_events == ["T5 you cast Grizzly Bears"]
 
 
 class TestEventsCarryTheRightTurnAndName:

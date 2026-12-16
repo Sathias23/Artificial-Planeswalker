@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An undo no longer doubles the events just before it.** Cancelling a cast makes Arena
+  resend the state before it, annotations and all, and `read_game_state` recorded them
+  again: a review read "Fencing Ace resolved" twice, or a +1/+1 counter twice, which threw
+  off its counts. Each event is now recorded once, and an event that really happens twice,
+  such as a trigger firing twice, still reads twice.
+
 - **An ability's whole text shows in a game review.** `read_game_state` used to cut an
   ability's text at 160 characters, and the cut often hid the clause that decided the play,
   such as a legendary rider or "without paying its mana cost". The event line now carries
