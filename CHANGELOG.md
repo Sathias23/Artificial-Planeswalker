@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   off its counts. Each event is now recorded once, and an event that really happens twice,
   such as a trigger firing twice, still reads twice.
 
+- **An ability's whole text shows in a game review.** `read_game_state` used to cut an
+  ability's text at 160 characters, and the cut often hid the clause that decided the play,
+  such as a legendary rider or "without paying its mana cost". The event line now carries
+  the whole text. Nearly every ability runs under 280 characters, and a real 89-event
+  game's review grew by 19 bytes.
+
 ## [0.9.1] - 2026-12-04
 
 ### Fixed

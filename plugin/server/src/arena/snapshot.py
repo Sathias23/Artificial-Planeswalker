@@ -62,7 +62,6 @@ _ZONE_VERBS = {
     "Countered": "{card} was countered",
     "SBA_Damage": "{card} died from damage",
 }
-_ABILITY_TEXT_LIMIT = 160
 # The zones whose cards the result lists, and so the only ones a reference can point into.
 _PUBLIC_ZONES = {
     "ZoneType_Battlefield",
@@ -635,9 +634,9 @@ class SnapshotBuilder:
         if event.kind == "token":
             return f"{prefix}{who or 'a player'} created a {card or 'token'} token"
         if event.kind == "ability":
+            # The whole text, never cut: a modal or legendary clause that decides the play often
+            # comes last.
             ability = self._cards.ability_text(event.ability_id, card)
-            if ability and len(ability) > _ABILITY_TEXT_LIMIT:
-                ability = ability[: _ABILITY_TEXT_LIMIT - 1] + "…"
             detail = f": {ability}" if ability else ""
             return f"{prefix}{card or 'a card'} ability ({who or 'a player'}){detail}"
         return None
