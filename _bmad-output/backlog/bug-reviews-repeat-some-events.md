@@ -1,33 +1,33 @@
 ---
 id: 4
 type: bug
-title: "Reviews repeat some events, and a declined trigger shows no outcome"
+title: "Reviews repeat some events"
 parent: none
 covers: []
 after: []
 assignee: ""
-refined: false
+refined: true
 hitl: false
 risk: medium
 severity: P2
 ---
 
-# Reviews repeat some events, and a declined trigger shows no outcome
+# Reviews repeat some events
 
 ## Description
 
-`read_game_state` sometimes lists one event twice: a trigger, a spell resolving, a loyalty change or a counter. A doubled counter makes a review's arithmetic wrong. Separately, when a player declines an optional trigger, nothing after it says so, and a reader cannot tell a declined trigger from a missed event. Each event should appear once, and a declined trigger should say it was declined.
+`read_game_state` sometimes lists one event twice: a trigger, a spell resolving, a loyalty change or a counter. A doubled counter makes a review's arithmetic wrong. Each event should appear once. (A declined optional trigger showing no outcome, first drafted here, is backlog bug 11.)
 
 ## Reproduction
 
-1. Play an Arena game in which a "may" trigger is declined, then call `read_game_state` on the finished game.
-2. Actual (0.8.0, 2026-11-29): Tidus, Yuna's Guardian's beginning-of-combat trigger appears twice in a row on turn 7, with no counter move after either. Actual (0.9.0, 2026-12-04): one of two Rydia landfall triggers was declined on turn 10, and nothing says so.
+1. Play an Arena game, cancel a cast partway (an undo), then call `read_game_state` on the finished game.
+2. Actual (0.8.0, 2026-11-29): Tidus, Yuna's Guardian's beginning-of-combat trigger appears twice in a row on turn 7, with no counter move after either.
 3. Also seen on 0.8.0: "Grave Researcher resolved" listed twice for a single cast. On 0.9.1 (2026-12-05 to 12-13): "Fencing Ace resolved" twice; Ajani Steadfast's "resolved" and "got 4 Loyalty" twice; "Marwyn got 1 +1/+1 counter" twice for one trigger, which made the review's power arithmetic wrong (Shang-Chi game: logged counters total 5, Marwyn's 7 combat damage fits 4).
-4. Expected: the trigger appears once, followed by its outcome ("declined" or its effect).
+4. Expected: each event appears once; an event that really happens twice still appears twice.
 
 ## Cause Hypothesis
 
-The trigger's ability object is announced in more than one game state while the player is asked, and the decline leaves no annotation the tracker turns into an event. The doubled resolve may be a state logged both queued and in full; 0.9.0 applies queued states, so it may be gone or more common.
+Drafted: the trigger's ability object is announced in more than one game state, or a state is logged both queued and in full. Found at build (Notes, 2026-12-16): an undo's full state resends the restored state's annotations under their old ids, and the tracker recorded them again; the queued-state idea is not supported.
 
 ## Acceptance Criteria
 
@@ -61,3 +61,5 @@ The trigger's ability object is announced in more than one game state while the 
 - Finding: 2026-12-16, build, on the operator's `Player-prev.log` (2026-12-15, three games), reduced to message shapes: the repeats come from an undo, not from a queued state. An undo's full state (`type: GameStateType_Full`, `update: GameStateUpdate_Undo`, `gameStateId` 188, `prevGameStateId` 186) carried all 7 transient annotations of state 186 (`ResolutionStart`, `ResolutionComplete`, three `LayeredEffectCreated`, `ZoneTransfer` with category `Resolve`, `AttachmentCreated`) under the same ids with identical content, and the tracker recorded the `Resolve` a second time ("… resolved" twice). State 187 was never logged, and annotation ids continued from 511 after the undo, so this sample shows no id reuse. This fits every 0.9.1 report: the last state before a cancelled cast is resent, so a resolve, a planeswalker's entering loyalty (Ajani Steadfast's resolve and "+4" share one state) or a trigger's counter doubles. The 0.9.1 games' own logs had rotated away, so those exact games were not re-read.
 - Finding: 2026-12-16, build: the queued-state hypothesis is not supported. None of the 25 `QueuedGameStateMessage` states across `Player.log` and `Player-prev.log` repeats an annotation id. The fix keys on annotation id in any message, so a queued repeat would also be caught.
 - Open question: 2026-12-16, build, the declined trigger: neither log holds one. Both logs hold 8 `GREMessageType_OptionalActionMessage` prompts (`optionalActionMessage.sourceId`, `optionalActionTypes: [CardMechanicType_ZoneTransfer]`, `allowCancel: AllowCancel_No`), all commander moves, each answered by the client's outgoing `ClientMessageType_OptionalActionResp` with `optionalResp.response: OptionResponse_Allow_Yes`. The answer is only in that outgoing message, which is pretty-printed across lines and which the reader does not parse; whether a decline (presumably another `OptionResponse_*` value) leaves any trace in the engine's next state is unknown. Tidus's "may move a counter" may also ask through targets rather than an optional action. Capture a game with a declined "may" trigger before ticketing it.
+- Note: 2026-12-16, code review: the 0.8.0 reports (Tidus's trigger twice, "Grave Researcher resolved" twice) were not re-checked against the undo cause; their logs had rotated away. If either recurs on a build with this fix, it has another cause.
+- Decision: 2026-12-16, Brad, code review: the build's rewritten acceptance criteria are approved (`refined: true`). The declined trigger moves to its own ticket, backlog bug 11, and this ticket is retitled to the repeats; AC 3 stays as the record of what the logs showed.

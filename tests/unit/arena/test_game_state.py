@@ -694,6 +694,8 @@ class TestEveryStateArenaSends:
         )
         return a.gre_line(gain)
 
+    _BEAR_CAST_ANNOTATION = 81
+
     def _you_cast_a_bear(self, game_state_id: int) -> str:
         cast = a.game_state(
             game_state_id,
@@ -703,7 +705,7 @@ class TestEveryStateArenaSends:
             diffDeletedInstanceIds=[202],
             annotations=[
                 a.annotation(
-                    81,
+                    self._BEAR_CAST_ANNOTATION,
                     ["ZoneTransfer"],
                     affector=2,
                     affected=[410],
@@ -785,14 +787,14 @@ class TestEveryStateArenaSends:
         ]
 
     def test_an_annotation_id_freed_by_an_undo_is_recorded_when_reused(self, read, opening):
-        # The cast at state 3 used annotation 81 and the undo took it back, so a later annotation
-        # under the same id is news, not a repeat.
+        # The cast at state 3 used this annotation id and the undo took it back, so a later
+        # annotation under the same id is news, not a repeat.
         play_land = a.game_state(
             5,
             2,
             annotations=[
                 a.annotation(
-                    81,
+                    self._BEAR_CAST_ANNOTATION,
                     ["ZoneTransfer"],
                     affector=2,
                     affected=[212],
@@ -851,6 +853,24 @@ class TestEveryStateArenaSends:
         lines = [*opening, self._you_gain_one_life(2), self._you_cast_a_bear(3), a.gre_line(resend)]
 
         assert read(lines).recent_events == ["T5 you gained 1 life", "T5 you cast Grizzly Bears"]
+
+    def test_a_full_state_that_resends_an_annotation_lists_its_event_once(self, read, opening):
+        # Any state that sends an annotation id again repeats an event already recorded.
+        resend = opening_state(
+            game_state_id=3,
+            update="GameStateUpdate_SendAndRecord",
+            annotations=[a.annotation(80, ["ModifiedLife"], affector=213, affected=[2], life=1)],
+        )
+
+        lines = [*opening, self._you_gain_one_life(2), a.gre_line(resend)]
+
+        assert read(lines).recent_events == ["T5 you gained 1 life"]
+
+    def test_a_new_game_records_an_annotation_id_the_last_game_used(self, read, opening):
+        # Each game numbers its annotations afresh, so game one's ids are no repeats in game two.
+        lines = [*opening, self._you_cast_a_bear(3), *opening, self._you_cast_a_bear(3)]
+
+        assert read(lines).recent_events == ["T5 you cast Grizzly Bears"]
 
 
 class TestEventsCarryTheRightTurnAndName:

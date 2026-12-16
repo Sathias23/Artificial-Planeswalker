@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An undo no longer doubles the events just before it.** Cancelling a cast makes Arena
   resend the state before it, annotations and all, and `read_game_state` recorded them
   again: a review read "Fencing Ace resolved" twice, or a +1/+1 counter twice, which threw
-  off its counts. Each annotation is now recorded once per game, and an event that really
-  happens twice, such as a trigger firing twice, still reads twice.
+  off its counts. Each event is now recorded once, and an event that really happens twice,
+  such as a trigger firing twice, still reads twice.
 
 ## [0.9.1] - 2026-12-04
 
