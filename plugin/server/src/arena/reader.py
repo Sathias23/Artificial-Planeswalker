@@ -77,13 +77,16 @@ def read_game_state(
             games_in_log=0,
         )
     if scan.tracker is None:
-        held = "1 game" if scan.games == 1 else f"{scan.games} games"
+        if scan.games == 1:
+            held, reach = "1 game", "only 0, the latest, is in the log"
+        else:
+            held = f"{scan.games} games"
+            reach = f"0 is the latest and {scan.games - 1} the earliest in the log"
         return GameStateResult(
             status="game_not_in_log",
             message=(
                 f"Arena's log holds {held}, so it has no game {games_back} back. games_back "
-                f"counts back from the latest game: 0 is the latest, {scan.games - 1} the "
-                "earliest in the log."
+                f"counts back from the latest game: {reach}."
             ),
             games_in_log=scan.games,
         )
