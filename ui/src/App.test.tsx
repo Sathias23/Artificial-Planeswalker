@@ -346,15 +346,8 @@ function formatCheckReport(overrides: Record<string, unknown> = {}) {
             'Rotation exposure cannot be checked: the local card data carries no set release dates.',
         },
       ],
-      // The one rule a Standard deck lists as unchecked once rotation (its own row) is dropped.
-      unchecked: [
-        {
-          rule: 'copy_exceptions',
-          detail:
-            "Cards that allow more copies than standard's copy limit (such as Relentless Rats) " +
-            'were not recognized; the limit was applied to them like any other card.',
-        },
-      ],
+      // A Standard deck lists nothing unchecked once rotation (its own row) is dropped.
+      unchecked: [],
       ...overrides,
     }),
     { status: 200 },
@@ -1189,11 +1182,9 @@ describe('a cold open finds the deck and puts it on the glass (FR-07)', () => {
     const checkRows = formatCheck.querySelector('.format-check-rows')
     expect(checkRows, 'the format check rows are not on the glass').not.toBeNull()
     expect(within(checkRows as HTMLElement).getAllByRole('listitem')).toHaveLength(6)
-    // …and the FIFTH list, inside the same panel: the "Not checked" rules. A Standard deck lists
-    // one (copy exceptions; rotation is dropped because its own row says it).
-    const unchecked = formatCheck.querySelector('.format-check-unchecked')
-    expect(unchecked, 'the not-checked list is not on the glass').not.toBeNull()
-    expect(within(unchecked as HTMLElement).getAllByRole('listitem')).toHaveLength(1)
+    // …and NO "Not checked" list inside the same panel: a Standard deck leaves only rotation
+    // unchecked, and rotation is dropped because its own row says it, so the list is not rendered.
+    expect(formatCheck.querySelector('.format-check-unchecked')).toBeNull()
     // AND THE DOCUMENT-WIDE TOTAL, WHICH IS **FOUR** LISTS AND NOT THREE.
     // Worth writing down because the fourth is easy to miss: `ColourDistribution`'s LEGEND is a
     // `<ul>` too (deliberately — *"five entries in a mono-to-five-colour range is a list"*), and
@@ -1205,7 +1196,7 @@ describe('a cold open finds the deck and puts it on the glass (FR-07)', () => {
     const legend = document.querySelector('.colour-legend')
     expect(legend).not.toBeNull()
     expect(within(legend as HTMLElement).getAllByRole('listitem')).toHaveLength(1)
-    expect(screen.getAllByRole('listitem')).toHaveLength(2 + 2 + 1 + 6 + 1)
+    expect(screen.getAllByRole('listitem')).toHaveLength(2 + 2 + 1 + 6)
 
     // BOTH OF THESE ARE SCOPED TOO, for the same reason.
     // A tile and a row now name the same card and show the same count, on purpose — they are two

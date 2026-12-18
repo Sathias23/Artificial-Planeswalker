@@ -37,22 +37,13 @@ import type { FormatCheckReport, FormatCheckRow } from '../api/schema'
 type UncheckedRule = FormatCheckReport['unchecked'][number]
 
 /**
- * `copy_exceptions` for *format* — the one unchecked rule every recognised format lists.
+ * What a commander-style format (`brawl`, `commander`, …) lists as unchecked, rotation aside:
+ * its own deck size and sideboard size, commander eligibility, then color identity.
  *
  * The sentences in this block are `deck_validator.py`'s `_UNCHECKED_DETAIL`, read out of the real
- * `format_check` (quick wins ticket 4). They are data, like the row sentences.
- */
-const copyExceptions = (format: string): UncheckedRule => ({
-  rule: 'copy_exceptions',
-  detail:
-    `Cards that allow more copies than ${format}'s copy limit (such as Relentless Rats) were ` +
-    'not recognized; the limit was applied to them like any other card.',
-})
-
-/**
- * What a commander-style format (`brawl`, `commander`, …) lists as unchecked, rotation aside:
- * its own deck size and sideboard size, commander eligibility, color identity, then copy
- * exceptions.
+ * `format_check` (quick wins ticket 4). They are data, like the row sentences. A Standard deck
+ * lists nothing (rotation, its only unchecked rule, is dropped by the projection), and neither
+ * does a historic one, which leaves no rule unchecked.
  */
 const commanderStyleUnchecked = (format: string): UncheckedRule[] => [
   {
@@ -77,7 +68,6 @@ const commanderStyleUnchecked = (format: string): UncheckedRule[] => [
       `Color identity was not checked for ${format}; no card was compared with a ` +
       "commander's color identity.",
   },
-  copyExceptions(format),
 ]
 
 /** The permanent rotation advisory. 86 characters, on **40 of 40 decks, forever**. */
@@ -110,7 +100,7 @@ export const ALL_PASS_REPORT: FormatCheckReport = {
     { check: 'banned', status: 'pass', detail: 'No card is banned in standard.' },
     ROTATION_ADVISORY,
   ],
-  unchecked: [copyExceptions('standard')],
+  unchecked: [],
 }
 
 /**
@@ -168,7 +158,7 @@ export const ONE_CARD_REPORT: FormatCheckReport = {
     { check: 'banned', status: 'pass', detail: 'No card is banned in historic.' },
     ROTATION_ADVISORY,
   ],
-  unchecked: [copyExceptions('historic')],
+  unchecked: [],
 }
 
 /**

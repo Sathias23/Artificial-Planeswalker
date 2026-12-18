@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   ALL_FIXTURES,
+  ALL_PASS_REPORT,
   BRAWL_VIOLATION_REPORT,
   COMMANDER_REPORT,
   FORMATLESS_REPORT,
@@ -167,12 +168,16 @@ describe('the fixtures carry `unchecked` the way the real route does (quick wins
   )
 
   it.each(ALL_FIXTURES.filter(({ report }) => report.format_recognized))(
-    '$name, a recognised format, ends its list with copy exceptions',
+    '$name, a recognised format, names it in every unchecked sentence',
     ({ report }) => {
-      expect(report.unchecked.at(-1)?.rule).toBe('copy_exceptions')
       for (const entry of report.unchecked) expect(entry.detail).toContain(report.format)
     },
   )
+
+  it('lists nothing for the Standard deck (rotation is dropped) or the historic deck', () => {
+    expect(ALL_PASS_REPORT.unchecked).toEqual([])
+    expect(ONE_CARD_REPORT.unchecked).toEqual([])
+  })
 
   it('lists nothing for either formatless spelling', () => {
     expect(FORMATLESS_REPORT.unchecked).toEqual([])
@@ -188,7 +193,6 @@ describe('the fixtures carry `unchecked` the way the real route does (quick wins
       'sideboard_size',
       'commander_eligibility',
       'color_identity',
-      'copy_exceptions',
     ])
   })
 })

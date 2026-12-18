@@ -847,14 +847,8 @@ const formatCheckBody = (overrides: Record<string, unknown> = {}) =>
           'Rotation exposure cannot be checked: the local card data carries no set release dates.',
       },
     ],
-    unchecked: [
-      {
-        rule: 'copy_exceptions',
-        detail:
-          "Cards that allow more copies than standard's copy limit (such as Relentless Rats) " +
-          'were not recognized; the limit was applied to them like any other card.',
-      },
-    ],
+    // A Standard deck leaves only rotation unchecked, and the route drops it: its row says it.
+    unchecked: [],
     ...overrides,
   })
 
@@ -923,7 +917,7 @@ describe('a 200 from the format check: the rows are the contract', () => {
     // `unchecked` is read during render too (`unchecked.length`, then each entry's fields), so the
     // same three shapes that crash on `rows` crash on it. An EMPTY `unchecked` is valid (below).
     ['a missing unchecked array', formatCheckBody({ unchecked: undefined })],
-    ['unchecked as an object', formatCheckBody({ unchecked: { rule: 'copy_exceptions' } })],
+    ['unchecked as an object', formatCheckBody({ unchecked: { rule: 'deck_size' } })],
     ['a null unchecked element', formatCheckBody({ unchecked: [null] })],
   ])('reports %s as a contract violation, not as a report with no rows', async (_label, body) => {
     // The `namesOf` posture: an empty format-check panel reads as "nothing to report" about a
@@ -931,6 +925,19 @@ describe('a 200 from the format check: the rows are the contract', () => {
     responding(body, 200)
 
     expect(await readFormatCheck(ATRAXA_DECK_ID)).toEqual({ kind: 'error', reason: null })
+  })
+
+  it('accepts a non-empty unchecked list, as a commander-style format answers', async () => {
+    const deckSize = {
+      rule: 'deck_size',
+      detail:
+        "Deck size was not checked against commander's own rule; only the 60-card minimum was applied.",
+    }
+    responding(formatCheckBody({ format: 'commander', unchecked: [deckSize] }), 200)
+
+    const outcome = await readFormatCheck(ATRAXA_DECK_ID)
+
+    expect(outcome.kind === 'report' && outcome.report.unchecked).toEqual([deckSize])
   })
 
   it('accepts the FORMATLESS report unchanged — it is a 200, never an error', async () => {

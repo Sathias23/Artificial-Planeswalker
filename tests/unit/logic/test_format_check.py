@@ -785,11 +785,20 @@ class TestUncheckedRules:
         entry = UNCHECKED_RULES[format]
 
         assert isinstance(entry, tuple)
-        assert entry, f"{format} lists nothing"
         assert set(entry) <= set(UNCHECKED_ORDER)
         assert list(entry) == sorted(set(entry), key=UNCHECKED_ORDER.index)
-        # Brad, 2026-11-10: copy exceptions are unchecked everywhere, Standard included.
-        assert entry[-1] == "copy_exceptions"
+
+    def test_only_the_non_rotating_four_copy_formats_leave_nothing_unchecked(self) -> None:
+        """Copy exceptions are checked (backlog bug 13), so a format with no singleton rules
+        and no rotation has nothing left to list."""
+        empty = {format for format, entry in UNCHECKED_RULES.items() if not entry}
+
+        assert empty == _KNOWN_FORMATS - _SINGLETON_FORMATS - {
+            "alchemy",
+            "future",
+            "penny",
+            "standard",
+        }
 
     def test_own_deck_size_is_listed_for_exactly_the_singleton_formats(self) -> None:
         sized = {format for format, entry in UNCHECKED_RULES.items() if "deck_size" in entry}
@@ -812,16 +821,19 @@ class TestUncheckedRules:
         )
 
     def test_gladiator_has_no_commander(self) -> None:
-        assert UNCHECKED_RULES["gladiator"] == ("deck_size", "sideboard_size", "copy_exceptions")
+        assert UNCHECKED_RULES["gladiator"] == ("deck_size", "sideboard_size")
 
     def test_vintage_lists_no_restricted_rule(self) -> None:
         """``restricted_card`` checks restricted cards, so nothing about them is unchecked."""
-        assert UNCHECKED_RULES["vintage"] == ("copy_exceptions",)
+        assert UNCHECKED_RULES["vintage"] == ()
 
-    def test_a_standard_report_lists_only_rotation_and_copy_exceptions(self) -> None:
+    def test_a_modern_report_lists_nothing_unchecked(self) -> None:
+        assert validate_deck(_deck([_mountain(60)]), format="modern").unchecked == []
+
+    def test_a_standard_report_lists_only_rotation(self) -> None:
         report = validate_deck(_deck([_mountain(60)]), format="standard")
 
-        assert [rule.rule for rule in report.unchecked] == ["rotation", "copy_exceptions"]
+        assert [rule.rule for rule in report.unchecked] == ["rotation"]
         assert all("standard" in rule.detail for rule in report.unchecked)
 
     @pytest.mark.parametrize("format", ["potato", "", "  "])
@@ -837,14 +849,12 @@ class TestUncheckedRules:
             "commander_eligibility",
             "color_identity",
             "rotation",
-            "copy_exceptions",
         ]
         assert [rule.rule for rule in format_check(deck).unchecked] == [
             "deck_size",
             "sideboard_size",
             "commander_eligibility",
             "color_identity",
-            "copy_exceptions",
         ]
 
     def test_the_deck_size_sentence_names_no_size_but_the_minimum_applied(self) -> None:

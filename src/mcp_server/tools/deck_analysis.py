@@ -315,16 +315,22 @@ async def validate_deck(
     given — card availability on those platforms (based on the union of games
     across all printings). A **restricted** card is legal at **1 copy**; more
     than one is reported as ``restricted_card`` (``singleton`` in a singleton
-    format), and a card gets at most one copy-count violation. A **banned** card
-    is reported separately as ``banned_card``; a card that is merely not in the
-    format is reported as ``format_legality``. ``format`` is case-insensitive
-    (lowercased here) and, like ``games``, a per-call parameter (no server-side
-    state). Returns a structured report listing every violation;
-    ``report.is_legal`` is the overall verdict. ``report.unchecked`` lists the
-    format's known rules that were **not** checked (each ``{rule, detail}``:
+    format), and a card gets at most one copy-count violation. A card whose own
+    text sets a copy limit ("A deck can have any number of cards named ..." /
+    "up to nine cards named ...", the line naming the card itself) uses that
+    limit instead of 4 or 1; over an "up to N" limit is ``copy_limit`` in
+    every format, and a restricted card stays at 1. Any other wording (another
+    card's grant, "only one card named") keeps the format's limit. A
+    **banned** card is reported separately as ``banned_card``; a card that is
+    merely not in the format is reported as ``format_legality``.
+    ``format`` is case-insensitive (lowercased here) and, like ``games``, a
+    per-call parameter (no server-side state). Returns a structured report
+    listing every violation; ``report.is_legal`` is the overall verdict.
+    ``report.unchecked`` lists the format's known rules that were **not** checked
+    (each ``{rule, detail}``:
     ``deck_size``, ``sideboard_size``, ``commander_eligibility``, ``color_identity``,
-    ``rotation``, ``copy_exceptions``), and ``message`` names them after "Not checked:" — a
-    legal verdict covers only the rules checked, never the ones listed there.
+    ``rotation``), and ``message`` names them after "Not checked:" — a legal verdict covers
+    only the rules checked, never the ones listed there.
 
     Args:
         session: Async database session to load the deck from.

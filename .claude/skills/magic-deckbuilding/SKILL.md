@@ -90,12 +90,14 @@ only** — they never modify the deck.
    `report.is_legal` and the violations (size, copy limit — 4 normally, 1 in singleton formats
    like brawl/commander (`singleton` rule) and 1 for a card restricted in the format
    (`restricted_card` rule; a single restricted copy is legal), per-card legality, platform
-   availability; the `format` key is case-insensitive). Any illegal/over-limit card is a **mandatory cut**
-   candidate. Note the size rules are still constructed-60 (no 100-card Commander/Brawl minima).
+   availability; the `format` key is case-insensitive). A card whose text sets its own copy limit
+   uses that limit in any format: "A deck can have any number of cards named …" is never over, and
+   "up to nine cards named …" is a `copy_limit` past nine. Any illegal/over-limit card is a
+   **mandatory cut** candidate. Note the size rules are still constructed-60 (no 100-card Commander/Brawl minima).
    Read `report.unchecked` too: each `{rule, detail}` names a rule the tool did **not** check for this
-   format (`deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity`, `rotation`,
-   `copy_exceptions`; a Commander deck lists the first four plus copy exceptions). Those are yours to check, and a `legal`
-   verdict never covers them.
+   format (`deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity`, `rotation`;
+   a Commander deck lists the first four, a Modern deck nothing). Those are yours to check, and a
+   `legal` verdict never covers them.
 
 Hold these findings — every swap you propose in Step 3 must trace back to one of them.
 

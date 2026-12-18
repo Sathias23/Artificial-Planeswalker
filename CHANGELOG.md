@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   except that a new game that has connected but sent no state yet no longer hides the
   game before it as "no game has been played".
 
+### Fixed
+
+- **A deck that uses a card's own copy limit is legal.** `validate_deck` counted every
+  non-basic card against 4, or 1 in a singleton format, so nine Nazgûl in a Brawl deck came
+  back as a `singleton` violation and the deck as illegal. A card whose text reads "A deck
+  can have any number of cards named …" now has no copy limit, and one that reads "A deck
+  can have up to nine cards named …" may have that many, in every format; a tenth Nazgûl is
+  a `copy_limit` violation naming the card's own limit. A restricted card still stays at one
+  copy and a banned card stays banned. Copy exceptions leave the report's `unchecked` list,
+  so a Modern or Vintage deck now lists nothing unchecked, and the companion's format check
+  stops listing them under "Not checked".
+
 ## [0.9.2] - 2026-12-16
 
 ### Fixed
