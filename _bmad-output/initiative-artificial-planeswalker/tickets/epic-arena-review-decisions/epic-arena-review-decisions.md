@@ -41,12 +41,14 @@ An agent reviewing a finished Arena game reads every attack, block, target, mull
 - **E13-REQ-09 — Opening hands:** WHEN the operator is dealt an opening hand, `read_game_state` shall list its cards, each hand before a mulligan included.
 - **E13-REQ-10 — Owner on every move:** WHEN a card moves between zones, its event line shall name whose card it is, including a hidden card.
 - **E13-REQ-11 — Phase and step:** `read_game_state` shall tag every event with the phase and step it happened in, beside its turn.
+- **E13-REQ-12 — Modes:** WHEN a player chooses modes for a modal spell or ability, its event line shall name each mode chosen.
 
 ## Story Coverage Matrix
 
 | Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
 | --- | --- | --- | --- | --- |
 | **3** | Combat: attacks, attack recipients, creatures that stayed home, blocks offered and made | E13-REQ-01, E13-REQ-02, E13-REQ-03, E13-REQ-04 | INV-1, INV-2 | |
+| **5** | The mode chosen on a modal spell or ability | E13-REQ-12 | INV-1, INV-2 | |
 | **1** | Targets, fizzles and colour choices on event lines | E13-REQ-05, E13-REQ-06, E13-REQ-07 | INV-1, INV-2 | |
 | **2** | Mulligans, opening hands and an owner on every zone move | E13-REQ-08, E13-REQ-09, E13-REQ-10 | INV-1, INV-2 | |
 | **4** | Phase and step on every event | E13-REQ-11 | INV-2 | |
@@ -63,12 +65,13 @@ An agent reviewing a finished Arena game reads every attack, block, target, mull
 - A synthetic log with an attack on a planeswalker, a creature that stayed home, an All Attack and a block reads through `read_game_state` with each attacker, recipient, stay-home and block named (E13-REQ-01 to 04).
 - A synthetic log with a targeted spell, a targeted ability, a fizzle and a colour choice reads with each target, the fizzle and the colour named (E13-REQ-05 to 07).
 - A synthetic log with a mulligan by each player reads with both mulligans, the operator's hands and an owner on every zone move, and the opponent's hand hidden (E13-REQ-08 to 10, INV-1).
+- A synthetic log with a modal spell and a modal trigger reads with each chosen mode named (E13-REQ-12).
 - Every event carries its phase and step (E13-REQ-11).
 - A real game is reviewed end to end without the four scripts in the operator's `tools/` folder; CI on `master` is green, `plugin/` and the skill are in step, and the epic ships in a tagged release.
 
 ## Boundaries
 
-- Non-goal: chosen modes, spree modes, die rolls, gift promises and "may pay" answers; a follow-up once targets ship.
+- Non-goal: die rolls, gift promises and "may pay" answers; a follow-up once targets ship.
 - Non-goal: events Arena never wrote to the log (summarized batches), which epic-arena-review-accuracy already warns about.
 - Non-goal: the companion's review screen (epic-companion-game-review), which reads what this epic adds.
 - Must not change: `read_game_state` stays read-only and stateless, and `recent_events` and `earlier_events` keep their meaning.
@@ -77,7 +80,7 @@ An agent reviewing a finished Arena game reads every attack, block, target, mull
 
 - parent — `_bmad-output/initiative-artificial-planeswalker/initiative-artificial-planeswalker.md`, Constraints
 - source — `C:/Users/Sathias/Ideas/magic-the-gathering/tool-issues.md` (the operator's tool-issues log, outside the repo), issues 22, 23 and 24 and the "Seen on 0.9.1" lines
-- evidence — `C:/Users/Sathias/Ideas/magic-the-gathering/tools/` (the operator's scripts, outside the repo): `arena_attacks.py`, `arena_targets.py`, `arena_opening_hands.py`, `arena_cast_phases.py`; the log shapes in issue 24's table
+- evidence — `C:/Users/Sathias/Ideas/magic-the-gathering/tools/` (the operator's scripts, outside the repo): `arena_attacks.py`, `arena_targets.py` (which also prints modes since 2026-12-17), `arena_opening_hands.py`, `arena_cast_phases.py`; the log shapes in issue 24's table
 - related — `_bmad-output/initiative-artificial-planeswalker/tickets/epic-arena-review-accuracy/epic-arena-review-accuracy.md`
 
 ## Notes
@@ -86,3 +89,5 @@ An agent reviewing a finished Arena game reads every attack, block, target, mull
 - Decision: 2026-12-16: no epic PRD, UX or architecture run; personal stakes, and the scripts settle each log shape. The epic sits before epic-companion-game-review, whose review reads these decisions.
 - Decision: 2026-12-16, risk: combat medium (it reads client-side messages, such as the attack and block answers, that the reader has never parsed); the other three low (lines added to events the reader already records).
 - Open question: whether the opponent's attack recipients (player or planeswalker) are in the game state; the scripts read only the operator's own answers. Settled in story 3's work.
+- Decision: 2026-12-18, Brad: chosen modes move in from the non-goals as story 5 (E13-REQ-12), built right after combat, since both read the client's own answers. They decided two 0.9.1 reviews: Sheoldred's Edict "resolved" with no visible effect (token mode), and Ferocification's mode had to be inferred from damage. Bug 10's whole ability text shows the modes offered, not the one picked.
+- Open question: whether spree costs and "choose one or more" modes come through the same client answer (`chooseModalResp`); settled in story 5's work.

@@ -17,7 +17,7 @@ risk: low
 
 ## Description
 
-`import_decklist` rejects every `1 Card Name` line as invalid and imports nothing, though its own description says set codes do not pick a printing and Arena and most deck sites export plain lines. On 2026-11-29 a 91-line list failed whole and imported only after the operator added `(SET) number` to each line from the card database. This story makes the set code and collector number optional; the name already decides the card.
+`import_decklist` rejects every `1 Card Name` line as invalid and imports nothing, though its own description says set codes do not pick a printing and Arena and most deck sites export plain lines. On 2026-11-29 a 91-line list failed whole and imported only after the operator added `(SET) number` to each line from the card database; the same happened to a 70-line list on 2026-12-03 and an 89-line list on 2026-12-17. This story makes the set code and collector number optional; the name already decides the card.
 
 ## Requirements
 
@@ -41,8 +41,12 @@ risk: low
    **Given** a line with a set code and no collector number, such as `1 Card Name (SET)`
    **When** it is imported
    **Then** it is rejected as invalid with the expected-format diagnostic, as today, and is never read as a card named `Card Name (SET)`
+6. **An art card never makes a name ambiguous** (tool-issues #12, 2026-12-17)
+   **Given** a line naming a card that also has an art-series card of the same name (type `Card // Card`, such as Clearwater Pathway's in set `aznr`)
+   **When** it is imported, plain or qualified
+   **Then** it resolves to the playable card instead of coming back `ambiguous`
 
-Verify: a list of plain lines, a mixed list and a list with one unknown name each import through `import_decklist` with the counts and diagnostics above.
+Verify: a list of plain lines, a mixed list, a list with one unknown name and a line naming Clearwater Pathway each import through `import_decklist` with the counts and diagnostics above.
 
 ## Boundaries
 
@@ -58,3 +62,4 @@ Verify: a list of plain lines, a mixed list and a list with one unknown name eac
 
 - Risk low: a parse widening on one tool; qualified lines keep their path.
 - Decision: 2026-12-03, Brad: a narrow standalone slice of epic-reliable-deck-workflows entry 4, which stays parked with the rest of its scope.
+- Decision: 2026-12-18, Brad: requirement 6 added from the 2026-12-17 Sauron build, where `Clearwater Pathway (ZNR) 260` came back `ambiguous` against its art card; the workaround was adding the land by `card_id`.

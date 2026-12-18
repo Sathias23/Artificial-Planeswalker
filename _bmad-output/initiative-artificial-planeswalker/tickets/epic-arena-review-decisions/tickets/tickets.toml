@@ -16,6 +16,21 @@ notes = ["The reader has only parsed messages from Arena to the client; the atta
 refine = true
 
 [[entry]]
+id = 5
+type = "story"
+title = "Event lines name the mode chosen"
+description = "A modal spell or ability's event line names each mode the player chose, so a review can tell what it did: Sheoldred's Edict on a token, or Ferocification's +2/+0 rather than menace."
+verify = "A synthetic log with a modal spell and a modal trigger, each with its client answer, reads through read_game_state with each chosen mode named; a spell with no modes reads as today."
+covers = ["E13-REQ-12"]
+invariants = ["INV-1", "INV-2"]
+after = [3]
+hitl = false
+risk = "low"
+references = ["source — C:/Users/Sathias/Ideas/magic-the-gathering/tool-issues.md (outside the repo), the 2026-12-17 Captain Benjamin Sisko and Esika lines", "evidence — C:/Users/Sathias/Ideas/magic-the-gathering/tools/arena_targets.py (outside the repo): the mode chosen is the client's chooseModalResp.grpIds"]
+notes = ["Built after story 3, which teaches the reader to parse the client's own messages."]
+refine = true
+
+[[entry]]
 id = 1
 type = "story"
 title = "Event lines name each target, fizzle and colour choice"
@@ -23,7 +38,7 @@ description = "Every cast and ability line names its targets, a spell that fizzl
 verify = "A synthetic log with targeted spells, abilities and triggers, a fizzle and a colour choice reads through read_game_state with each target, the fizzle and the colour named; an untargeted line is unchanged."
 covers = ["E13-REQ-05", "E13-REQ-06", "E13-REQ-07"]
 invariants = ["INV-1", "INV-2"]
-after = [3]
+after = [5]
 hitl = false
 risk = "low"
 refine = true
