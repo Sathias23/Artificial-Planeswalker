@@ -80,3 +80,25 @@ Fix findings Brad dropped at the board review; ids are those stamped in `review-
 
 - `SnapshotBuilder._room_game_result` (`src/arena/snapshot.py`) now takes an earlier best-of-three game's result from a completed match room at `resultList[gameNumber - 1]`, assuming the room lists one game-scope result per game in game order. Unverified, medium if wrong: only a game whose own final state was summarized uses this path, and it would read the wrong win or loss. Both real logs of 2026-12-18 are best-of-one. Settle with a real best-of-three `MatchCompleted` room reduced to message shapes.
 - Extends the 2026-12-16 entry above: with `GameHistory` (backlog 12), a connect lost inside a summarized batch would also merge two games into one tracker, so `games_in_log` undercounts and every `games_back` index before that point shifts by one. Unverified: 10 of 10 real games log their connect. Settle with a log whose connect batch was summarized; a guard would start a new game when a state's `matchID` or `gameNumber` changes.
+
+## Deferred from: code review of story-decklists-import-from-plain-card-name-lines-plan (2026-12-19)
+
+- `4x Card Name` and `SB: 2 Card Name` lines still fail as `invalid` (`src/mcp_server/tools/deck_import.py:58`). Pre-existing: those forms never parsed; the wider deck-site formats belong to epic-reliable-deck-workflows entry 4.
+- Story 2's "Risk low: a parse widening on one tool" note and its plan's `review: none` pin predate requirement 6, which changes the shared name resolver behind every name-taking tool. A ticket edit for Brad when marking it done.
+
+## Deferred from: code review of bug-double-faced-cards-show-no-mana-cost-or-rules-text-plan (2026-12-19)
+
+- Transform and modal double-faced card summaries show `colors: []`: the importer derives colours from faces only for reversible cards (`src/data/importers/transformers.py:324`). Pre-existing; bug 1's Boundaries forbid changing colours.
+- `search_cards` keyword and oracle-text filters (`src/data/repositories/card.py:430,599,611`) and the semantic index read only the top-level `oracle_text`, which is empty on multi-faced cards, so face text shown in a summary is never matched. Pre-existing; the index is out of scope (tool-issues 8).
+- `detect_synergies` skips multi-faced cards: every rule checks the top-level `oracle_text` (`src/logic/synergy.py:144,231,346,409,474`). Pre-existing.
+- The `src/data/schemas/card.py:5-7` header says `CardSummary` reaches the companion OpenAPI via `DeckCardSummary`, but `ui/src/api/openapi.json` holds neither. Pre-existing stale comment.
+
+## Deferred from: code review of story-reviews-show-every-attack-who-stayed-home-and-every-block-plan (2026-12-19)
+
+- Stayed-home assumes every offered attacker commits in the same game state. Unverified, medium if real. Settle with a real log where attackers commit across more than one state; none of the 17 captured combats did.
+- An undo that crosses a declare or combat step may lose a declined-attack or declined-block line, list an attack again, or keep an offer the undo rolled back (`_roll_back_offers` and the full-state compare). Unverified, medium if real. Settle with a real log holding an undo after a declare step; both captured undos were in Main1.
+- A declare-attackers request carrying only `qualifiedAttackers` opens no offer. Unverified, medium if real. Settle with a real request whose `attackers` is missing or differs; all 25 captured requests match.
+- The operator's own block is assumed to show as `BlockState_Blocking` (plan flag 3). Unverified, medium if real. Settle with a real log in which the operator blocks; the opponent's two captured blocks use it.
+- The board still names an opponent's face-down creature when the object carries a card number (INV-1, plan flag 2). Pre-existing: `_object_name` is unchanged and the story's Never list keeps the board as is.
+- The board's `attacking` flag counts tentative `AttackState_Declared` picks, which the events do not list. Pre-existing: the flag logic is unchanged and the Never list forbids changing it here.
+- A creature put onto the battlefield attacking (a token from a trigger, ninjutsu, myriad) reads the same as a declared attack (`X (you) attacked opponent`). Deferred: Brad, 2026-12-19, ticket for later; no captured log holds one, so its shape is unverified, and the story does not ask for it.
