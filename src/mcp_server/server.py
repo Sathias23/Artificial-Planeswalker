@@ -1084,9 +1084,11 @@ def build_server(
         across all printings). A restricted card is legal at 1 copy; more than one
         is a ``restricted_card`` violation (``singleton`` in a singleton format). A
         card whose own text sets a copy limit ("A deck can have any number of
-        cards named ..." / "up to nine cards named ...") uses that limit instead
-        of 4 or 1; over an "up to N" limit is ``copy_limit`` in every format, and
-        a restricted card stays at 1. A banned card is a ``banned_card`` violation
+        cards named ..." / "up to nine cards named ...", the line naming the card
+        itself) uses that limit instead of 4 or 1; over an "up to N" limit is
+        ``copy_limit`` in every format, and a restricted card stays at 1. Any
+        other wording (another card's grant, "only one card named") keeps the
+        format's limit. A banned card is a ``banned_card`` violation
         and a card not in the format a ``format_legality`` one. ``format`` is
         case-insensitive (lowercased before use); ``format``/``games`` are
         per-call parameters (no server-side state). Returns a report listing

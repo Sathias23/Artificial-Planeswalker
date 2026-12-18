@@ -317,10 +317,12 @@ async def validate_deck(
     than one is reported as ``restricted_card`` (``singleton`` in a singleton
     format), and a card gets at most one copy-count violation. A card whose own
     text sets a copy limit ("A deck can have any number of cards named ..." /
-    "up to nine cards named ...") uses that limit instead of 4 or 1; over an
-    "up to N" limit is ``copy_limit`` in every format, and a restricted card
-    stays at 1. A **banned** card is reported separately as ``banned_card``; a
-    card that is merely not in the format is reported as ``format_legality``.
+    "up to nine cards named ...", the line naming the card itself) uses that
+    limit instead of 4 or 1; over an "up to N" limit is ``copy_limit`` in
+    every format, and a restricted card stays at 1. Any other wording (another
+    card's grant, "only one card named") keeps the format's limit. A
+    **banned** card is reported separately as ``banned_card``; a card that is
+    merely not in the format is reported as ``format_legality``.
     ``format`` is case-insensitive (lowercased here) and, like ``games``, a
     per-call parameter (no server-side state). Returns a structured report
     listing every violation; ``report.is_legal`` is the overall verdict.

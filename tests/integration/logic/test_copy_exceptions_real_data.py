@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Final, Literal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import String, cast, or_, select
 
 from src.data.database import create_engine, create_session_factory, is_database_initialized
 from src.data.models.card import CardModel
@@ -62,7 +62,11 @@ _DECK_SIZE: Final = 100
 
 
 async def _load() -> tuple[dict[str, Card], Card] | None:
-    """Every card whose oracle text holds "deck can have", by name, plus Wastes as filler."""
+    """Every card whose oracle or face text holds "deck can have", by name, plus Wastes as filler.
+
+    Face text is searched too: a multi-faced card keeps its text on ``card_faces``, so a new
+    multi-faced exception must fail by name here rather than slip past the survey.
+    """
     if not REAL_DATABASE_FILE.is_file():
         return None
     engine = create_engine(read_only_url(REAL_DATABASE_FILE), ensure_indexes=False)
@@ -72,7 +76,12 @@ async def _load() -> tuple[dict[str, Card], Card] | None:
             if not await is_database_initialized(session):
                 return None
             rows = await session.execute(
-                select(CardModel).where(CardModel.oracle_text.ilike("%deck can have%"))
+                select(CardModel).where(
+                    or_(
+                        CardModel.oracle_text.ilike("%deck can have%"),
+                        cast(CardModel.card_faces, String).ilike("%deck can have%"),
+                    )
+                )
             )
             cards = {model.name: Card.model_validate(model) for model in rows.scalars().all()}
             wastes = await session.execute(select(CardModel).where(CardModel.name == "Wastes"))

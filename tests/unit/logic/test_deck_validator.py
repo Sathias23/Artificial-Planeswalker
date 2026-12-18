@@ -1157,15 +1157,34 @@ class TestValidateDeckCopyExceptions:
             )
         ]
 
-    def test_copies_are_counted_across_both_boards(self) -> None:
-        """The card's own limit counts both boards, like every copy limit."""
+    @pytest.mark.parametrize(
+        ("main", "side", "expected"),
+        [
+            (5, 2, []),
+            (
+                6,
+                2,
+                [
+                    (
+                        "copy_limit",
+                        "Seven Dwarves",
+                        "8 copies of 'Seven Dwarves'; its own text allows up to 7.",
+                    )
+                ],
+            ),
+        ],
+    )
+    def test_copies_are_counted_across_both_boards(
+        self, main: int, side: int, expected: list[tuple[str, str | None, str]]
+    ) -> None:
+        """The card's own limit counts both boards: 5 + 2 is seven, 6 + 2 is one over."""
         dwarves = _exception_card("Seven Dwarves", _DWARVES_TEXT)
-        deck = _filled_deck(dwarves, 6)
-        deck.deck_cards.append(_vd_deck_card(dwarves, 2, sideboard=True))
+        deck = _filled_deck(dwarves, main)
+        deck.deck_cards.append(_vd_deck_card(dwarves, side, sideboard=True))
 
         report = validate_deck(deck, format="standard")
 
-        assert [v.rule for v in report.violations] == ["copy_limit"]
+        assert _copy_count_violations(report) == expected
 
     def test_restricted_card_stays_at_one_whatever_its_text(self) -> None:
         """AC3: a restricted card whose text allows any number is still capped at one."""
@@ -1185,12 +1204,22 @@ class TestValidateDeckCopyExceptions:
         """AC3: a banned card whose text allows any number is still ``banned_card``."""
         rats = _exception_card("Relentless Rats", _RATS_TEXT, legalities={"modern": "banned"})
 
-        report = validate_deck(_filled_deck(rats, 2), format="modern")
+        report = validate_deck(_filled_deck(rats, 5), format="modern")
 
         assert [(v.rule, v.card_name) for v in report.violations] == [
             ("banned_card", "Relentless Rats")
         ]
         assert report.is_legal is False
+
+    def test_the_name_in_the_line_is_matched_whatever_its_case(self) -> None:
+        """The exception's name is compared case-insensitively with the card's own."""
+        rats = _exception_card(
+            "Relentless Rats", "A deck can have any number of cards named relentless rats."
+        )
+
+        report = validate_deck(_filled_deck(rats, 20), format="brawl")
+
+        assert _copy_count_violations(report) == []
 
     @pytest.mark.parametrize(
         "oracle_text",
@@ -1217,6 +1246,10 @@ class TestValidateDeckCopyExceptions:
             pytest.param(
                 "Whenever Mimic attacks, a deck can have any number of cards named Mimic.",
                 id="mid-line",
+            ),
+            pytest.param("A deck can have any number of cards named Mimi.", id="name-prefix"),
+            pytest.param(
+                "A deck can have any number of cards named Mimic Colony.", id="name-extension"
             ),
             pytest.param("", id="no-text"),
         ],

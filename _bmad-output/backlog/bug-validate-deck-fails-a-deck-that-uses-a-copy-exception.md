@@ -6,7 +6,7 @@ parent: none
 covers: []
 after: []
 assignee: ""
-refined: false
+refined: true
 hitl: false
 risk: medium
 severity: P2
@@ -73,3 +73,4 @@ The copy limit counts every non-basic card against 4 (or 1 in a singleton format
 - Decision: 2026-12-18, Brad: picked from the tool-issues review after 0.9.2, to be built next in its own thread.
 - Finding: 2026-12-18, build, on the local Scryfall database (`cards` table, every row whose oracle text holds "deck can have"): 16 cards. Thirteen are copy exceptions, in exactly the two wordings, each on its own line and naming the card itself: "A deck can have any number of cards named …" (Cid, Timeless Artificer; Dragon's Approach; Hare Apparent; Persistent Petitioners; Rat Colony; Relentless Rats; Shadowborn Apostle; Slime Against Humanity; Sphinx's Approach; Tempest Hawk; Templar Knight) and "A deck can have up to <word> cards named …" (Nazgûl nine, Seven Dwarves seven). Three look alike and are not: Once More with Feeling ("DCI ruling — A deck can have only one card named …"), Vazal, the Compleat ("Megalegendary (Your deck can have only one copy of this card.)") and Tolabow, Loch Rascal ("your deck can have any basic land cards"). The Wonderous Architect ("your deck may have any number of cards named Urza's Mine, …", a commander-conditional exception for other cards) and Arena's "conjure … cards named" are outside both wordings too. None of the thirteen is banned or restricted in any format, and none is multi-faced, so the exception is read from `oracle_text` alone.
 - Decision: 2026-12-18, build: acceptance criteria tightened before building, `refined` left for Brad. AC 1 and 2 now quote the two oracle wordings and require the line to name the card itself, because those are the only wordings in the database and a line naming another card (The Wonderous Architect) is not this card's exception. AC 2 names the rule for N + 1 copies, `copy_limit` in every format, which the draft left open. AC 3 adds the restricted case and the lookalike texts, because a misread must fall back to today's limit, never pass an illegal deck. AC 4 widens to the companion's format check, whose `unchecked` list and API types carry the same vocabulary, and to the magic-deckbuilding skill, which also lists `copy_exceptions`. AC 6 does not apply: the reproduction fails on the current code.
+- Decision: 2026-12-18, Brad, code review: approved the tightened acceptance criteria and the companion panel change; refined.

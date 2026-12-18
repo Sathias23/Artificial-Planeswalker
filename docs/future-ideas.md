@@ -18,7 +18,7 @@ Complexity: **S** = contained extension; **M** = coordinated changes across seve
 
 | Rank | Change / feature | Area | Complexity | Return | Why prioritize it |
 |---|---|---|---|---|---|
-| 1 | **Complete format-aware legality** | Both | M–L | Very high | Correctness underpins every recommendation. Add format-specific sizes, commander eligibility/identity and copy exceptions (restricted cards are modelled since quality story 7.1); explicitly identify unchecked rules. |
+| 1 | **Complete format-aware legality** | Both | M–L | Very high | Correctness underpins every recommendation. Add format-specific sizes and commander eligibility/identity (restricted cards are modelled since quality story 7.1, copy exceptions since backlog bug 13); explicitly identify unchecked rules. |
 | 2 | **Transactional changes with a before/after preview** | Both | M | Very high | Turn displayed swaps into a coherent change plan. Preview legality, curve and assessment effects; apply the entire plan in one transaction through MCP. |
 | 3 | **Rename decks and set quantities directly** | MCP | S | High | Basic edits currently require awkward workflows. Relevant repository methods already exist, making this a strong quick win. |
 | 4 | **Clone a deck** | MCP | S–M | High | Makes experimenting and using the existing power comparison straightforward. Preserve boards, commanders, quantities and metadata. |

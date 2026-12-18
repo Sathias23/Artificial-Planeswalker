@@ -87,7 +87,7 @@ context:
 
 ```python
 _COPY_EXCEPTION = re.compile(
-    r"^A deck can have (?:(any number)|up to (\w+)) cards named (.+)\.$",
+    r"^A deck can have (?:(any number) of|up to (\w+)) cards named (.+)\.$",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -135,3 +135,46 @@ full suite (-m 'not integration'): 3866 collected, 9 failed, 0 errored, exit 1
 - 2026-12-18, build: the Design Notes regex reads `(?:(any number)|up to (\w+)) cards named`, which never matches the real wording "any number **of** cards named"; the unit tests caught it on the first run. The shipped regex is `(?:(any number) of|up to (\w+)) cards named`. Intent unchanged.
 
 ## Review Triage Log
+
+## Code Review
+
+### 2026-12-18
+
+**Code review complete.** 1 `decision-needed`, 9 `patch`, 0 `defer`, 11 rejected (lenses: Blind Hunter, Edge Case Hunter, Verification Gap (no gaps), Intent Alignment).
+
+- [x] [Review][Decision] Approve the tightened acceptance criteria and the visible companion change — the build rewrote AC 1–4 (exact wordings, the line must name the card, `copy_limit` past N in every format, restricted and lookalike cases, the companion and second skill), and a Standard deck's companion panel no longer shows a "Not checked" list. Options: approve and set `refined: true`; ask for changes. Recommended: approve — AC 4 implies the panel change, and the corpus survey backs the two wordings. — resolved 2026-12-18: Brad approved; `refined: true`.
+- [x] [Review][Patch] Both-boards test cannot fail (8 copies breaks 4 either way) [tests/unit/logic/test_deck_validator.py:1160]
+- [x] [Review][Patch] Banned test cannot tell the fix from the baseline (2 copies) [tests/unit/logic/test_deck_validator.py:1184]
+- [x] [Review][Patch] `copy_exception` docstring overstates the misread safety (holds only for limits above the format's) [src/logic/deck_validator.py:240]
+- [x] [Review][Patch] magic-deckbuilding clause nests a dash aside inside a parenthetical [.claude/skills/magic-deckbuilding/SKILL.md:89]
+- [x] [Review][Patch] Tool descriptions omit that the line must name the card itself [src/mcp_server/server.py, src/mcp_server/tools/deck_analysis.py]
+- [x] [Review][Patch] Corpus guard ignores `card_faces` [tests/integration/logic/test_copy_exceptions_real_data.py:75]
+- [x] [Review][Patch] Name match untested for case and near-miss names [tests/unit/logic/test_deck_validator.py]
+- [x] [Review][Patch] `docs/future-ideas.md` still lists copy exceptions as work [docs/future-ideas.md:21]
+- [x] [Review][Patch] Design Notes regex lacks "of" [this plan, Design Notes]
+
+**Patches applied 2026-12-18.** The both-boards test is now 5 + 2 (clean) and 6 + 2 (one `copy_limit` naming seven); the banned test holds 5 copies; a case-insensitive name test and two near-miss names (`name-prefix`, `name-extension`) join the lookalike matrix; the corpus guard also searches `card_faces`.
+
+Proof, `copy_exception` planted to `return None` (tree staged first, restored with `git checkout`, `git diff --exit-code` clean):
+`uv run python -m scripts.probe_harness --expect-red 'test_copies_are_counted_across_both_boards' --expect-red 'test_banned_card_stays_banned_whatever_its_text' --expect-red 'test_the_name_in_the_line_is_matched_whatever_its_case'`
+```
+full suite (-m 'not integration'): 3872 collected, 13 failed, 0 errored, exit 1
+  RED    tests/unit/logic/test_deck_validator.py::TestValidateDeckCopyExceptions::test_copies_are_counted_across_both_boards[5-2-expected0]
+  RED    tests/unit/logic/test_deck_validator.py::TestValidateDeckCopyExceptions::test_copies_are_counted_across_both_boards[6-2-expected1]
+  RED    tests/unit/logic/test_deck_validator.py::TestValidateDeckCopyExceptions::test_banned_card_stays_banned_whatever_its_text
+  RED    tests/unit/logic/test_deck_validator.py::TestValidateDeckCopyExceptions::test_the_name_in_the_line_is_matched_whatever_its_case
+```
+(The other 9 RED are the build's original 9; the near-miss lookalike cases stay green, as a fallback should.)
+
+**Rejected**
+- Once More with Feeling's one-copy limit unenforced — false: legal in no format, so a deck with it already fails `format_legality`.
+- The Wonderous Architect's grant unread — false: legal in no format.
+- Companion pass sentence beside 30 Rats — low: the plan's Never list freezes the pass sentences.
+- No companion-level exception-card test — low: the row is built from `validate_deck`'s violations.
+- `validate_card_addition` still caps at 4 — low: pre-existing, no caller, kept by the Never list.
+- Corpus guard never runs in CI — low: DB tests are integration by project policy.
+- Corpus dict keeps one row per name — false: 16 rows, 16 distinct names.
+- Multi-faced exception never parsed — low: no `card_faces` holds the wording (DB checked); the fallback is stricter.
+- Survey could not see multi-faced cards — false: `card_faces` queried, 0 hits.
+- Same-name rows (edge-case duplicate) — false, as above.
+- No MCP-wrapper test — low: the wrapper is a pass-through; tool functions are tested directly by convention.

@@ -240,8 +240,10 @@ def copy_exception(card: Card) -> int | Literal["any"] | None:
     is multi-faced (checked 2026-12-18), so faces are left out rather than guessed at.
 
     Every misread falls back to ``None``, which keeps the format's limit: a line naming another
-    card, an unknown number word, or any other wording. A wrong ``None`` only ever reports a
-    copy-count violation the card's text would have lifted; it never passes an illegal deck.
+    card, an unknown number word, or any other wording. Every exception in the corpus allows
+    more copies than any format's limit, so a wrong ``None`` is stricter than the card: it reports
+    a violation the text would have lifted, never passes an illegal deck. A card whose own limit
+    were below the format's would be the exception to that.
 
     Args:
         card: The card whose text to read.
