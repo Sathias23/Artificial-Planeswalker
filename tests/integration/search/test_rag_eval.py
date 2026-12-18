@@ -301,7 +301,7 @@ def rag_eval_index(tmp_path_factory):
         "CREATE TABLE cards ("
         "id TEXT PRIMARY KEY, oracle_id TEXT NOT NULL, name TEXT NOT NULL, type_line TEXT, "
         "mana_cost TEXT, oracle_text TEXT, keywords TEXT, colors TEXT, cmc REAL, "
-        "rarity TEXT, set_code TEXT, legalities TEXT, games TEXT)"
+        "rarity TEXT, set_code TEXT, legalities TEXT, games TEXT, card_faces TEXT)"
     )
     conn.commit()
     for card_id, name, type_line, mana_cost, oracle_text, colors, cmc, keywords in _CORPUS:

@@ -23,6 +23,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads as `a face-down creature`, and a combat detail of a shape the reader does not know
   costs only its own line. The new lines count toward `recent_events` like any other event.
 
+- **A decklist of plain card names imports.** `import_decklist` accepted only Arena's
+  `4 Card Name (SET) 123` lines, so a list of `4 Card Name` lines failed whole even though
+  the set code never picks a printing. Plain lines now import under the same sections, mixed
+  freely with qualified ones, through the same name resolution, summing and counts; a plain
+  line reports `set_code` and `collector_number` as null. A line with a set code but no
+  collector number (`4 Card Name (SET)`, or one with trailing extras such as `*F*`) stays
+  `invalid` rather than being read as a card name, so a card whose name holds a one-word
+  parenthetical (`Hazmat Suit (Used)`) needs the qualified form. Card lines still need a
+  section header: a list with none now says so, and a blank line does not end a section,
+  so a sideboard needs its own `Sideboard` header.
+
+### Fixed
+
+- **An art-series card no longer makes its card's name ambiguous.** Art cards (type
+  `Card // Card`, such as `Clearwater Pathway // Clearwater Pathway`) are named after the
+  card they show, so `Clearwater Pathway` matched both and every name-taking tool
+  (`lookup_card_by_name`, the deck tools, `import_decklist`, `find_similar_cards`) answered
+  `ambiguous`. A partial name now skips them; an art card is still found by its full name.
+
+- **Multi-faced cards show their mana cost and rules text in card summaries.** The card
+  summaries `load_deck`, `search_cards`, `find_similar_cards`, `semantic_search_cards` and
+  an ambiguous deck edit or import line return copied the stored top-level cost and text,
+  which are empty on transform and modal double-faced cards (and the text on adventure and
+  split cards) because those cards keep them on their faces. Legion's Landing read as
+  costless and textless, and Bonecrusher Giant as having no rules text. An empty cost or
+  text is now each face's value joined with ` // ` in face order, a face with none left
+  out and a value repeated on two faces shown once, so Legion's Landing shows `{W}` and both
+  faces' text. A card without faces reads as before, and a value already set, such as an
+  adventure's joined cost, is kept as it is.
+
 ## [0.9.3] - 2026-12-18
 
 ### Added

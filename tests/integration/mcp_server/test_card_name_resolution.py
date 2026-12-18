@@ -659,3 +659,53 @@ async def test_find_similar_seed_exact_match_is_an_index_search(world: World) ->
     assert "SEARCH cards USING INDEX ix_cards_name_nocase" in detail, (exact.sql, detail)
     assert "SEARCH cards USING INDEX ix_cards_printed_name_nocase" in detail, (exact.sql, detail)
     assert not any(line.startswith("SCAN cards") for line in lines), (exact.sql, detail)
+
+
+# --- Backlog story 2 (R6): an art-series ``Card // Card`` twin never competes -----------------
+#
+# Art-series cards are their own Oracle identity, typed ``Card // Card`` and named after the
+# card they show ("Clearwater Pathway // Clearwater Pathway"), so a partial name that reaches the
+# playable card reaches the art card too. The partial step drops them; the exact step does not.
+
+_ART_TWIN = (
+    ("c-pathway", "Clearwater Pathway // Murkwater Pathway", "Land // Land"),
+    ("c-pathway-art", "Clearwater Pathway // Clearwater Pathway", "Card // Card"),
+)
+
+
+async def _art_twin_world(world: World) -> None:
+    await world.seed(
+        [_card(cid, name, type_line=type_line) for cid, name, type_line in _ART_TWIN], index=True
+    )
+
+
+async def test_lookup_partial_name_skips_an_art_card_twin(world: World) -> None:
+    await _art_twin_world(world)
+
+    answer = await _call(world.server(), "lookup_card_by_name", {"card_name": "Clearwater Pathway"})
+
+    assert answer["status"] == "found", answer["message"]
+    assert answer["card"]["id"] == "c-pathway"
+
+
+async def test_find_similar_partial_seed_skips_an_art_card_twin(world: World) -> None:
+    """The sync seam (``resolve_name_on_connection``) shares the partial statement."""
+    await _art_twin_world(world)
+
+    answer = await _call(world.server(), "find_similar_cards", {"card_name": "clearwater pathway"})
+
+    assert answer["status"] == "ok", answer["message"]
+    assert answer["seed"]["id"] == "c-pathway"
+
+
+async def test_an_art_card_stays_reachable_by_its_full_name(world: World) -> None:
+    await _art_twin_world(world)
+
+    answer = await _call(
+        world.server(),
+        "lookup_card_by_name",
+        {"card_name": "Clearwater Pathway // Clearwater Pathway"},
+    )
+
+    assert answer["status"] == "found", answer["message"]
+    assert answer["card"]["id"] == "c-pathway-art"
