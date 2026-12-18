@@ -25,6 +25,7 @@ is ``null`` or the wrong type where a list or an object was expected is treated 
 """
 
 import logging
+import sys
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -486,8 +487,9 @@ class GameHistory:
 
     def __init__(self, keep: int = 1) -> None:
         self._current = GameTracker()
-        # The latest superseded games that had a state, oldest first.
-        self._earlier: deque[GameTracker] = deque(maxlen=max(1, keep))
+        # The latest superseded games that had a state, oldest first. deque refuses a maxlen
+        # past sys.maxsize, and no log holds that many games, so a larger keep is capped.
+        self._earlier: deque[GameTracker] = deque(maxlen=min(max(1, keep), sys.maxsize))
         self._superseded = 0
 
     @property

@@ -1,6 +1,7 @@
 """Reading the live game from an Arena log, through the real reader and the real MCP tool."""
 
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -1631,8 +1632,12 @@ class TestAnEarlierGame:
 
     @pytest.mark.parametrize(
         ("games", "games_back"),
-        [((_GAME_1, _GAME_2), 2), ((_GAME_1, _GAME_2, _GAME_3), 3)],
-        ids=["two-games-two-back", "three-games-three-back"],
+        [
+            ((_GAME_1, _GAME_2), 2),
+            ((_GAME_1, _GAME_2, _GAME_3), 3),
+            ((_GAME_1, _GAME_2), sys.maxsize),
+        ],
+        ids=["two-games-two-back", "three-games-three-back", "past-the-largest-int"],
     )
     def test_a_game_the_log_does_not_hold_is_reported(self, read, games, games_back):
         lines = [line for game in games for line in _game(**game)]
