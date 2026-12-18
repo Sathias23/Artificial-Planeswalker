@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Double-faced cards show their mana cost and rules text in card summaries.** The card
+  summaries `load_deck`, `search_cards`, `find_similar_cards`, `semantic_search_cards` and
+  an ambiguous deck edit or import line return copied the stored top-level cost and text,
+  which are empty on transform and modal double-faced cards (and the text on adventure and
+  split cards) because those cards keep them on their faces. Legion's Landing read as
+  costless and textless, and Bonecrusher Giant as having no rules text. An empty cost or
+  text is now each face's value joined with ` // ` in face order, a face with none left
+  out, so Legion's Landing shows `{W}` and both faces' text. A card without faces reads as
+  before, and a value already set, such as an adventure's joined cost, is kept as it is.
+
 ## [0.9.3] - 2026-12-18
 
 ### Added

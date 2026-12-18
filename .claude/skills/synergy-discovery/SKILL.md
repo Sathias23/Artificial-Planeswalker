@@ -170,7 +170,9 @@ Notes that bite if ignored:
   — it has no pasted-list path.
 - Each `semantic_search_cards` / `find_similar_cards` hit's `card` already includes `oracle_text` /
   `type_line` / `colors` / `cmc`, so you can intersection-filter directly from the result set; reach for
-  `lookup_card_by_name` only when you need a borderline card's full detail to judge it.
+  `lookup_card_by_name` only when you need a borderline card's full detail to judge it. A multi-faced
+  card's `mana_cost` and `oracle_text` (there, in `search_cards` and in `load_deck`) hold every face's,
+  joined with ` // ` in face order, so an adventure's or MDFC's other half is part of what you read.
 
 ## ⭐ Candidate-generator pattern (your core value-add — doubly important for synergy)
 

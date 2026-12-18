@@ -53,7 +53,7 @@ def _make_factory(tmp_path) -> ConnectionFactory:
         "CREATE TABLE cards ("
         "id TEXT PRIMARY KEY, name TEXT NOT NULL, type_line TEXT, mana_cost TEXT, "
         "oracle_text TEXT, keywords TEXT, colors TEXT, cmc REAL, "
-        "oracle_id TEXT NOT NULL, rarity TEXT, set_code TEXT)"
+        "oracle_id TEXT NOT NULL, rarity TEXT, set_code TEXT, card_faces TEXT)"
     )
     conn.commit()
     return factory

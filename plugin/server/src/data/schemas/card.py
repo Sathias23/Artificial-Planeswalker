@@ -28,9 +28,10 @@ This module is otherwise ordinary ``src/data``: it neither imports nor knows abo
 (AD-1). The rule is written here because this is where it is broken.
 """
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 IMAGE_DISCRIMINATOR = (
     "Images live in one of two places, and which one is decided by the presence of per-face "
@@ -216,14 +217,41 @@ class Card(BaseModel):
         return {} if v is None else v
 
 
+def joined_face_values(faces: Sequence[CardFace | Mapping[str, Any]], key: str) -> str:
+    """Join one key across faces with ``" // "``: empty values skipped, repeats collapsed.
+
+    Mirrors the importer's ``_face_join`` (which stays separate: ``src/data/schemas`` must not
+    import the importer, and that one reads raw Scryfall dicts only), so a costless back face
+    gives ``"{W}"`` rather than ``"{W} // "``, and faces that all lack the value give ``""``.
+
+    Args:
+        faces: The card's faces, as :class:`CardFace` objects or plain dicts, in face order.
+        key: The face field to join (``"mana_cost"`` or ``"oracle_text"``).
+
+    Returns:
+        The joined string; empty when no face carries a non-empty value.
+    """
+    distinct: list[str] = []
+    for face in faces:
+        value = face.get(key) if isinstance(face, Mapping) else getattr(face, key, None)
+        if value is None or value == "":
+            continue
+        text = str(value)
+        if text not in distinct:
+            distinct.append(text)
+    return " // ".join(distinct)
+
+
 class CardSummary(BaseModel):
     """The card fields needed to identify and display a card in a list.
 
     A bounded subset of the full card record: name, mana cost, converted mana
     cost, type line, oracle text, colours, rarity and set code. It omits the
     heavy detail fields — legalities, image URIs and card faces — so a response
-    carrying many cards stays small. Fetch the full card separately when that
-    detail is needed.
+    carrying many cards stays small. A multi-faced card (transform, modal
+    double-faced, adventure, split) shows every face's mana cost and rules text
+    in face order, joined with " // "; a face with no cost or text is left out
+    of the join. Fetch the full card separately when per-face detail is needed.
 
     Attributes:
         Used by list-returning tools (e.g. ``search_cards``), where payload size
@@ -232,6 +260,14 @@ class CardSummary(BaseModel):
         :class:`Card`. Callers needing legalities/images follow up with
         ``lookup_card_by_name``. ``set_name`` may be added later if display needs
         it.
+
+        The stored row keeps ``mana_cost`` / ``oracle_text`` empty on a card whose
+        faces carry them (the importer's multi-face convention: consumers join
+        ``card_faces``). ``_fill_from_faces`` does that join for the summary only,
+        reading ``card_faces`` from the source (a :class:`Card` attribute or a dict
+        key, faces as :class:`CardFace` or dicts); the key is not a field, so it is
+        never serialized. A non-empty top-level value is kept as it is, so an
+        adventure's or split card's already-joined cost is never doubled.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -245,6 +281,25 @@ class CardSummary(BaseModel):
     colors: list[str]
     rarity: str
     set_code: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_from_faces(cls, data: Any) -> Any:
+        """Fill an empty ``mana_cost`` / ``oracle_text`` from the source's ``card_faces``."""
+        if isinstance(data, Mapping):
+            faces = data.get("card_faces")
+        else:
+            faces = getattr(data, "card_faces", None)
+        if not faces:
+            return data
+        if isinstance(data, Mapping):
+            values = dict(data)
+        else:
+            values = {name: getattr(data, name, None) for name in cls.model_fields}
+        for key in ("mana_cost", "oracle_text"):
+            if not values.get(key):
+                values[key] = joined_face_values(faces, key)
+        return values
 
     # NULL-coercion gate — mirrors Card so summaries built from NULL-bearing rows
     # (split cards, lands) never raise. See Card for rationale.

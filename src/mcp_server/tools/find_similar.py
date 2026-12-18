@@ -40,6 +40,7 @@ from src.mcp_server.tools.messages import (
 from src.mcp_server.tools.semantic_search import SemanticCardHit
 from src.search.query import (
     ColorMode,
+    decode_card_faces,
     get_card_vector,
     hybrid_search,
     index_is_populated,
@@ -59,7 +60,8 @@ _VALID_GAMES = frozenset({"paper", "arena", "mtgo"})
 _MAX_LIMIT = 50
 
 # The ``cards`` columns the seed resolver reads — id + oracle_id (the exclusion key) plus the
-# lightweight ``CardSummary`` projection fields, in the order ``_summary_from_row`` reads them.
+# lightweight ``CardSummary`` projection fields, in the order ``_summary_from_row`` reads them, and
+# last the faces a multi-faced card's summary joins its mana cost and rules text from.
 # The name path hands them to the shared resolver; the id path's point lookup names them in SQL.
 _SEED_COLUMNS = (
     CardModel.id,
@@ -72,6 +74,7 @@ _SEED_COLUMNS = (
     CardModel.colors,
     CardModel.rarity,
     CardModel.set_code,
+    CardModel.card_faces,
 )
 _SEED_COLUMN_SQL = ", ".join(column.key for column in _SEED_COLUMNS)
 
@@ -146,18 +149,22 @@ def _summary_from_row(row: Any) -> CardSummary:
 
     The default tuple row factory is in use (``ConnectionFactory`` does not set ``row_factory``),
     so columns are indexed positionally. ``CardSummary``'s validators coerce a NULL
-    ``mana_cost`` / ``oracle_text`` to ``""``; ``colors`` is decoded from JSON text here.
+    ``mana_cost`` / ``oracle_text`` to ``""`` and fill an empty one from ``card_faces``;
+    ``colors`` and ``card_faces`` are decoded from JSON text here.
     """
-    return CardSummary(
-        id=row[0],
-        name=row[2],
-        mana_cost=row[3],
-        cmc=row[4],
-        type_line=row[5],
-        oracle_text=row[6],
-        colors=_decode_colors(row[7]),
-        rarity=row[8],
-        set_code=row[9],
+    return CardSummary.model_validate(
+        {
+            "id": row[0],
+            "name": row[2],
+            "mana_cost": row[3],
+            "cmc": row[4],
+            "type_line": row[5],
+            "oracle_text": row[6],
+            "colors": _decode_colors(row[7]),
+            "rarity": row[8],
+            "set_code": row[9],
+            "card_faces": decode_card_faces(row[10]),
+        }
     )
 
 
@@ -413,16 +420,19 @@ def find_similar_cards(
 
     cards = [
         SemanticCardHit(
-            card=CardSummary(
-                id=hit.card_id,
-                name=hit.name,
-                mana_cost=hit.mana_cost or "",
-                cmc=hit.cmc,
-                type_line=hit.type_line,
-                oracle_text=hit.oracle_text or "",
-                colors=hit.colors,
-                rarity=hit.rarity,
-                set_code=hit.set_code,
+            card=CardSummary.model_validate(
+                {
+                    "id": hit.card_id,
+                    "name": hit.name,
+                    "mana_cost": hit.mana_cost or "",
+                    "cmc": hit.cmc,
+                    "type_line": hit.type_line,
+                    "oracle_text": hit.oracle_text or "",
+                    "colors": hit.colors,
+                    "rarity": hit.rarity,
+                    "set_code": hit.set_code,
+                    "card_faces": hit.card_faces,
+                }
             ),
             distance=hit.distance,
         )

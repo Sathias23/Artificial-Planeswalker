@@ -280,8 +280,9 @@ def build_server(
         """Search Magic: The Gathering cards by relational filters.
 
         All supplied filters combine with AND logic. Results are bounded to one
-        page of lightweight summaries — use ``lookup_card_by_name`` for full
-        detail on a chosen card. The tool is stateless: pass ``format``/``games``
+        page of lightweight summaries (a multi-faced card shows every face's mana
+        cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for
+        full detail on a chosen card. The tool is stateless: pass ``format``/``games``
         and ``page`` on every call (nothing is remembered between calls).
 
         Args:
@@ -406,8 +407,9 @@ def build_server(
         """Load a deck and its cards by id.
 
         Cards are returned as lightweight summaries (quantity, sideboard flag, and
-        a card summary) — use ``lookup_card_by_name`` for full card detail. Get the
-        ``deck_id`` from ``create_deck`` or ``list_decks``.
+        a card summary; a multi-faced card shows every face's mana cost and rules
+        text, joined with " // ") — use ``lookup_card_by_name`` for full card
+        detail. Get the ``deck_id`` from ``create_deck`` or ``list_decks``.
 
         Args:
             deck_id: The deck id to load.
@@ -1242,7 +1244,8 @@ def build_server(
         results run short; a filter with fewer matches than that can return fewer than ``limit``,
         and the ``message`` then says so (``search_cards`` filters the whole database). Results
         are ranked nearest-first, de-duplicated to one entry per card, and returned as lightweight
-        summaries (each with a ``distance`` relevance signal) — use ``lookup_card_by_name`` for full
+        summaries (each with a ``distance`` relevance signal; a multi-faced card shows every face's
+        mana cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for full
         detail. Prefer this over ``search_cards`` when the intent is conceptual ("aggressive red
         one-drops", "graveyard recursion") rather than exact keyword/type filters. Stateless: pass
         ``format``/``games`` and every filter on each call (nothing is remembered between calls).
@@ -1316,7 +1319,8 @@ def build_server(
         results run short; a filter with fewer matches than that can return fewer than ``limit``,
         and the ``message`` then says so (``search_cards`` filters the whole database). Results
         are ranked nearest-first, de-duplicated to one entry per card, and returned as lightweight
-        summaries (each with a ``distance`` relevance signal) — use ``lookup_card_by_name`` for full
+        summaries (each with a ``distance`` relevance signal; a multi-faced card shows every face's
+        mana cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for full
         detail. Prefer this over ``semantic_search_cards`` when you have a specific card in hand
         rather than a natural-language description. Stateless: pass ``format``/``games`` and every
         filter on each call (nothing is remembered between calls).
