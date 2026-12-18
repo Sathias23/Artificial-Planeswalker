@@ -453,7 +453,6 @@ class TestUncheckedRules:
             "sideboard_size",
             "commander_eligibility",
             "color_identity",
-            "copy_exceptions",
         ]
         for entry in body["unchecked"]:
             assert set(entry) == {"rule", "detail"}
@@ -470,9 +469,7 @@ class TestUncheckedRules:
         assert _detail(body, "size") == "Mainboard has 100 cards; the minimum is 60."
         assert body["is_legal"] is True
 
-    async def test_a_standard_deck_lists_copy_exceptions_and_not_rotation(
-        self, ready_db, lifespan_client
-    ):
+    async def test_a_standard_deck_lists_nothing_not_even_rotation(self, ready_db, lifespan_client):
         seeder, holder = _deck_seeder(
             [_basic("card-mountain", "Mountain")], [("card-mountain", 60)]
         )
@@ -481,8 +478,8 @@ class TestUncheckedRules:
         async with lifespan_client(build_app()) as client:
             body = (await client.get(_PATH.format(deck_id=holder["id"]))).json()
 
-        assert [entry["rule"] for entry in body["unchecked"]] == ["copy_exceptions"]
-        assert "rotation" not in {entry["rule"] for entry in body["unchecked"]}
+        # Standard leaves only rotation unchecked, which the projection drops.
+        assert body["unchecked"] == []
         # Rotation is still said, once, by its own row.
         assert _rows(body)["rotation"] == "advisory"
         assert body["is_legal"] is True

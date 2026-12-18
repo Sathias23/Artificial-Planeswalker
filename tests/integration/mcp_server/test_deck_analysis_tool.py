@@ -156,7 +156,21 @@ def _seed_cards() -> list[CardModel]:
             cmc=0.0,
             oracle_text="{T}: Add {C}.",
             colors=[],
-            legalities={"commander": "legal", "standard": "legal"},
+            legalities={"brawl": "legal", "commander": "legal", "standard": "legal"},
+        ),
+        # Its own text lifts the copy limit to nine (backlog bug 13), as on the real card.
+        _card(
+            "card-nazgul",
+            "Nazgûl",
+            type_line="Creature — Wraith Knight",
+            cmc=3.0,
+            oracle_text=(
+                "Deathtouch\nWhen this creature enters, the Ring tempts you. Then put a +1/+1 "
+                "counter on each Wraith you control.\nA deck can have up to nine cards named "
+                "Nazgûl."
+            ),
+            colors=["B"],
+            legalities={"brawl": "legal", "commander": "legal", "standard": "not_legal"},
         ),
     ]
 
@@ -515,6 +529,44 @@ async def test_validate_deck_two_restricted_copies_are_one_violation(
     ]
 
 
+# --- copy exceptions (backlog bug 13): a card's own text sets its copy limit ---
+
+
+async def test_validate_deck_nine_nazgul_are_a_legal_brawl_deck(session: AsyncSession) -> None:
+    """The reproduction: nine Nazgûl in a Brawl deck were a ``singleton`` violation; the card's
+    own "up to nine" makes the deck legal, and the message no longer lists copy exceptions."""
+    deck_id = await _make_deck(
+        session, [("card-nazgul", 9, False), ("card-wastes", 91, False)], format="brawl"
+    )
+
+    result = await validate_deck(session, deck_id=deck_id, format="brawl")
+
+    assert result.status == "ok"
+    assert result.report is not None
+    assert result.report.violations == []
+    assert result.report.is_legal is True
+    assert result.message == (
+        "Deck is legal in brawl (100-card mainboard). Not checked: deck size, "
+        "sideboard size, commander eligibility, color identity."
+    )
+
+
+async def test_validate_deck_ten_nazgul_break_the_cards_own_limit(session: AsyncSession) -> None:
+    """One over the card's own limit is one ``copy_limit`` violation naming nine, not
+    ``singleton``, because the card's limit is what broke."""
+    deck_id = await _make_deck(
+        session, [("card-nazgul", 10, False), ("card-wastes", 90, False)], format="brawl"
+    )
+
+    result = await validate_deck(session, deck_id=deck_id, format="brawl")
+
+    assert result.report is not None
+    assert result.report.is_legal is False
+    assert [(v.rule, v.card_name, v.detail) for v in result.report.violations] == [
+        ("copy_limit", "Nazgûl", "10 copies of 'Nazgûl'; its own text allows up to 9.")
+    ]
+
+
 # --- visible legality coverage (quick wins ticket 4): what was NOT checked ---
 #
 # Every verdict and violation list below is the PRE-CHANGE expectation: ``unchecked`` is
@@ -536,12 +588,11 @@ async def test_validate_deck_commander_lists_the_unchecked_rules(session: AsyncS
         "sideboard_size",
         "commander_eligibility",
         "color_identity",
-        "copy_exceptions",
     ]
     assert all("commander" in rule.detail for rule in result.report.unchecked)
     assert result.message == (
         "Deck is legal in commander (100-card mainboard). Not checked: deck size, "
-        "sideboard size, commander eligibility, color identity, copy exceptions."
+        "sideboard size, commander eligibility, color identity."
     )
 
 
@@ -568,12 +619,12 @@ async def test_validate_deck_commander_violations_are_unchanged(session: AsyncSe
     ]
     assert result.message == (
         "Deck has 2 issues for commander legality. Not checked: deck size, "
-        "sideboard size, commander eligibility, color identity, copy exceptions."
+        "sideboard size, commander eligibility, color identity."
     )
 
 
 async def test_validate_deck_vintage_lists_no_restricted_rule(session: AsyncSession) -> None:
-    """Restricted cards are checked in Vintage, so only copy exceptions go unchecked."""
+    """Restricted cards and copy exceptions are checked in Vintage, so nothing goes unchecked."""
     deck_id = await _make_deck(
         session,
         [("card-snow-forest", 59, False), ("card-black-lotus", 1, False)],
@@ -585,14 +636,12 @@ async def test_validate_deck_vintage_lists_no_restricted_rule(session: AsyncSess
     assert result.report is not None
     assert result.report.is_legal is True
     assert result.report.violations == []
-    assert [rule.rule for rule in result.report.unchecked] == ["copy_exceptions"]
-    assert not any("restricted" in rule.detail for rule in result.report.unchecked)
+    assert result.report.unchecked == []
+    assert result.message == "Deck is legal in vintage (60-card mainboard)."
 
 
-async def test_validate_deck_standard_lists_rotation_and_copy_exceptions(
-    session: AsyncSession,
-) -> None:
-    """Standard reports nothing beyond rotation and copy exceptions."""
+async def test_validate_deck_standard_lists_only_rotation(session: AsyncSession) -> None:
+    """Standard reports nothing beyond rotation."""
     deck_id = await _make_deck(session, [("card-mountain", 60, False)])
 
     result = await validate_deck(session, deck_id=deck_id, format="standard")
@@ -600,10 +649,9 @@ async def test_validate_deck_standard_lists_rotation_and_copy_exceptions(
     assert result.report is not None
     assert result.report.is_legal is True
     assert result.report.violations == []
-    assert [rule.rule for rule in result.report.unchecked] == ["rotation", "copy_exceptions"]
+    assert [rule.rule for rule in result.report.unchecked] == ["rotation"]
     assert result.message == (
-        "Deck is legal in standard (60-card mainboard). Not checked: rotation exposure, "
-        "copy exceptions."
+        "Deck is legal in standard (60-card mainboard). Not checked: rotation exposure."
     )
 
 

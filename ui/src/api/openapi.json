@@ -2203,8 +2203,7 @@
               "sideboard_size",
               "commander_eligibility",
               "color_identity",
-              "rotation",
-              "copy_exceptions"
+              "rotation"
             ],
             "title": "Rule"
           },

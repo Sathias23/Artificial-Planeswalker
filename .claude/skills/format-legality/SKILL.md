@@ -21,8 +21,8 @@ You orchestrate a fixed surface of MCP tools (the `artificial-planeswalker` serv
 validator whose **deck-size rules are hard-coded constructed-60** — a useful *floor*, never the final
 verdict. Its per-card legality lookup and its copy limit ARE format-aware (singleton formats — brawl,
 standardbrawl, commander, gladiator, competitivebrawl, duel, oathbreaker, paupercommander, predh — get a
-1-copy limit, everything else 4), and its `format` key is case-insensitive (`validate_deck` lowercases
-it). *You* still supply the judgment that
+1-copy limit, everything else 4; a card whose own text sets a copy limit uses that instead), and its
+`format` key is case-insensitive (`validate_deck` lowercases it). *You* still supply the judgment that
 makes its output mean something for the format in front of you — 100-card minima, the commander itself,
 color identity, Limited — see "What `validate_deck` can and cannot see".
 
@@ -99,14 +99,18 @@ The live truth for all four lives in each card's `legalities` dict — read it v
 `_MAX_SIDEBOARD = 15` are hard-coded for every `format`** (an explicit limitation), while the **copy limit
 IS format-aware**: 4 copies normally, **1 copy in the singleton formats** (`brawl`, `standardbrawl`,
 `commander`, `gladiator`, `competitivebrawl`, `duel`, `oathbreaker`, `paupercommander`, `predh`), basics
-exempt either way. The per-card legality lookup is format-aware too.
+exempt either way. A card whose own oracle text sets its copy limit replaces both: "A deck can have any
+number of cards named <it>." (Relentless Rats, Persistent Petitioners, Hare Apparent, …) is never over
+the limit, and "A deck can have up to <word> cards named <it>." (Nazgûl nine, Seven Dwarves seven)
+allows that many, in every format, singleton included. A restricted card stays at one copy and a
+banned card stays banned whatever its text. The per-card legality lookup is format-aware too.
 
 | `violation.rule` | Exact rule | `card_name`? |
 |---|---|---|
 | `min_deck_size` | mainboard (by quantity) `< 60` — **hard-coded 60, regardless of `format`** | `None` (whole-deck) |
 | `max_sideboard_size` | sideboard (by quantity) `> 15` — **hard-coded 15** | `None` (whole-deck) |
-| `copy_limit` | `> 4` copies of a non-basic, **combined across mainboard + sideboard**; basics exempt (both `Basic` and `Land` before the type line's dash, so snow basics and Wastes count) — non-singleton formats, non-restricted cards only | card name |
-| `singleton` | `> 1` copy of a non-basic, **combined across both boards**, in a singleton format (brawl / standardbrawl / commander / gladiator / competitivebrawl / duel / oathbreaker / paupercommander / predh); basics exempt | card name |
+| `copy_limit` | `> 4` copies of a non-basic, **combined across mainboard + sideboard**; basics exempt (both `Basic` and `Land` before the type line's dash, so snow basics and Wastes count) — non-singleton formats, non-restricted cards only. **Also** more copies than a card's own "up to N" text allows, in **every** format, singleton included (detail: "{n} copies of '{card}'; its own text allows up to {N}.") | card name |
+| `singleton` | `> 1` copy of a non-basic, **combined across both boards**, in a singleton format (brawl / standardbrawl / commander / gladiator / competitivebrawl / duel / oathbreaker / paupercommander / predh); basics and cards with their own copy limit exempt | card name |
 | `restricted_card` | `> 1` copy, **combined across both boards**, of a card whose `card.legalities.get(format) == "restricted"` in a recognised, non-singleton format (in a singleton format the same break is reported as `singleton`) | card name |
 | `banned_card` | `card.legalities.get(format) == "banned"` per **distinct** card | card name |
 | `format_legality` | `card.legalities.get(format)` is neither `"legal"` nor `"restricted"` (nor `"banned"`) per **distinct** card — i.e. `not_legal` or a missing key | card name |
@@ -121,7 +125,7 @@ violation. **For any non-60 format, lead with your own reinterpreted verdict —
 `is_legal` as the answer.** That remaining gap is what this skill fills.
 
 **The report now names its own gaps: `report.unchecked`.** Each entry is `{rule, detail}`, `rule` one of
-`deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity`, `rotation`, `copy_exceptions`
+`deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity`, `rotation`
 (in that order), and
 `detail` a sentence naming the format. It is **reporting only** — nothing listed there is enforced and the
 list never changes `is_legal` or `violations` — and the tool's `message` repeats it after `Not checked:`.
@@ -129,14 +133,14 @@ Per recognised format:
 
 | Formats | `unchecked` |
 |---|---|
-| `commander`, `duel`, `predh`, `paupercommander`, `brawl`, `competitivebrawl`, `oathbreaker` | `deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity`, `copy_exceptions` |
-| `standardbrawl` | the five above plus `rotation` (before `copy_exceptions`) |
-| `gladiator` (singleton, no commander) | `deck_size`, `sideboard_size`, `copy_exceptions` |
-| `standard`, `future`, `alchemy`, `penny` (rotating) | `rotation`, `copy_exceptions` |
-| every other recognised key (`modern`, `vintage`, `legacy`, `pioneer`, …) | `copy_exceptions` |
+| `commander`, `duel`, `predh`, `paupercommander`, `brawl`, `competitivebrawl`, `oathbreaker` | `deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity` |
+| `standardbrawl` | the four above plus `rotation` |
+| `gladiator` (singleton, no commander) | `deck_size`, `sideboard_size` |
+| `standard`, `future`, `alchemy`, `penny` (rotating) | `rotation` |
+| every other recognised key (`modern`, `vintage`, `legacy`, `pioneer`, …) | nothing (`[]`) |
 
-An unknown or empty format gets `[]`: its `unknown_format` violation already says what was skipped.
-Restricted cards never appear (`restricted_card` checks them). `deck_size` means the format's **own**
+An unknown or empty format gets `[]` too: its `unknown_format` violation already says what was skipped.
+Restricted cards and copy exceptions never appear (`restricted_card` and the copy limit check them). `deck_size` means the format's **own**
 size rule was not checked and only the 60-card minimum ran; `sideboard_size` likewise means the format's
 own sideboard rule was not checked and only the general 15-card maximum ran. Treat every listed rule as **yours to check**
 and say so: a `legal` verdict covers only the rules that ran, never the ones in `unchecked`. The companion's
@@ -149,10 +153,10 @@ format panel shows the same list under "Not checked", minus `rotation`, which it
   - **Commander / Brawl (singleton):** the tool **now enforces the singleton copy limit** — a Commander
     deck with 4× Sol Ring gets a `singleton` violation naming the card. But it still does **not** verify
     the **100-card** size (its `≥60` check passes a 100-card deck without confirming it's exactly 100),
-    the single legendary commander, or the **color-identity** rule. Note the singleton rule shares the
-    copy-limit's blindness to copy-count-exception cards ("any number" cards like Persistent Petitioners
-    and Relentless Rats, or Seven Dwarves' "up to seven") — those get a false `singleton`/`copy_limit`
-    flag you should suppress. **You** still state and check
+    the single legendary commander, or the **color-identity** rule. Cards with their own copy limit
+    ("any number" cards like Persistent Petitioners and Relentless Rats, Nazgûl's "up to nine") are
+    read from their text, so nine Nazgûl pass and a tenth is a real `copy_limit` violation — relay it,
+    don't suppress it. **You** still state and check
     the 100-card / single-commander / color-identity rules the tool can't enforce.
   - **Limited (Draft/Sealed):** a legal **40-card** deck is **falsely** flagged `min_deck_size` (tool wants
     60), and Limited has **no 4-copy limit** (play what you opened), so a 5×-common deck is **falsely**
@@ -242,8 +246,7 @@ caveat).
    never assume `ok`. **Run the all-illegal tell** (above) before trusting an all-cards-flagged result.
 4. **Reinterpret for the real format.** Suppress constructed-60 false positives (Limited 40-card, no copy
    limit) and **add the violations the tool can't see** (100-card size; the single legendary commander;
-   color identity as a rule you can flag but not fully verify; "any number of copies" cards falsely
-   flagged `singleton`/`copy_limit`).
+   color identity as a rule you can flag but not fully verify).
 5. **Guide — verdict + how-to-comply.** Lead with the verdict, then an itemized fix list (next section),
    ranked by severity. Optionally surface concrete legal replacements (candidate-generator pattern). A
    handful of pointed fixes, not a raw violation dump.
@@ -259,10 +262,12 @@ each `violation.rule` to a concrete fix:
 - **`max_sideboard_size`** → "trim the sideboard from {sideboard_count} to 15; cut the {sideboard_count−15}
   least useful."
 - **`copy_limit`** → "you have {total} copies of {card} across both boards; cut {total−4} to hit the 4-max."
-  *For Limited:* "no copy limit in Limited — this is legal."
-- **`singleton`** → "you have {total} copies of {card}; {format} is singleton — cut to exactly 1." *Unless*
-  the card carries its own copy-count exception ("a deck can have any number of…" like Persistent
-  Petitioners, or Seven Dwarves' "up to seven") — then it's a false positive to suppress and explain.
+  When the detail says "its own text allows up to {N}", the limit is the card's, in any format: "cut
+  {total−N} to reach {card}'s own limit of {N}." *For Limited:* "no copy limit in Limited — this is
+  legal."
+- **`singleton`** → "you have {total} copies of {card}; {format} is singleton — cut to exactly 1." A card
+  with its own copy limit ("a deck can have any number of…" or "up to nine…") never gets this flag; the
+  tool reads that text, so a `singleton` flag is real.
 - **`banned_card`** → the tool has already told you *why*: the card is on the format's banlist. Say so
   plainly and offer a **legal replacement** (search with `format`/`games`). Do **not** re-derive the
   reason with `lookup_card_by_name` — that is the `format_legality` playbook, and using it here reads as
@@ -352,7 +357,7 @@ against `src/mcp_server/` ground truth and a live dry-run.)
   ("Basic Creature") does not. Singleton formats: `brawl`, `standardbrawl`, `commander`, `gladiator`,
   `competitivebrawl`, `duel`, `oathbreaker`, `paupercommander`, `predh`.
 - **`report.unchecked`** lists the format's known rules the tool did **not** check, each `{rule, detail}`:
-  `deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity`, `rotation`, `copy_exceptions`
+  `deck_size`, `sideboard_size`, `commander_eligibility`, `color_identity`, `rotation`
   (declared order;
   per-format table in "What `validate_deck` can and cannot see"). `[]` for an unknown or empty format.
   Reporting only: it never changes `is_legal` or `violations`. `message` ends `Not checked: …` naming them.

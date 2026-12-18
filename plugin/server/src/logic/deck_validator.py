@@ -4,6 +4,9 @@ This module provides business logic for validating deck construction rules:
 - Maximum 4 copies of any card (except basic lands - unlimited); singleton
   formats (brawl, commander, ...) get a 1-copy limit instead, and so does a
   card that is ``restricted`` in the format
+- A card's own copy exception in its rules text ("A deck can have any number of
+  cards named ..." / "up to nine cards named ...") replaces both of those limits
+  (:func:`copy_exception`)
 - Format legality checking, with banned cards reported separately from cards
   that are merely not in the format
 - Clear error messages for rule violations
@@ -20,6 +23,7 @@ Both reports also carry ``unchecked``: the format's known rules this module does
 All functions are pure business logic with no database or UI dependencies.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -184,7 +188,8 @@ def validate_card_addition(deck: Deck, card: Card, quantity: int) -> ValidationR
 # Constructed-format (Standard) construction limits (D-1.6b).
 # The size limits apply regardless of the ``format`` string; the per-card
 # legality check and the copy limit are format-aware (singleton formats get a
-# 1-copy limit). Commander/Brawl 100-card minima remain out of scope (a
+# 1-copy limit), and a card's own copy exception overrides the copy limit
+# (:func:`copy_exception`). Commander/Brawl 100-card minima remain out of scope (a
 # documented limitation), and the size check is shown on a panel a person
 # looks at, so its wording must stay true in every format.
 #
@@ -198,6 +203,73 @@ def validate_card_addition(deck: Deck, card: Card, quantity: int) -> ValidationR
 _MIN_MAINBOARD = 60
 _MAX_SIDEBOARD = 15
 _MAX_COPIES = 4
+
+#: The two wordings a card uses to set its own copy limit, one per line of its oracle text:
+#: "A deck can have any number of cards named Relentless Rats." and "A deck can have up to nine
+#: cards named Nazgûl." They are the only two in the Scryfall corpus (measured 2026-12-18: 13 cards,
+#: each on its own line, each naming itself). Lookalikes stay outside on purpose: "only one card
+#: named" (a DCI ruling line), "Your deck can have only one copy" (Megalegendary), "your deck may
+#: have any number of cards named <other cards>" (a commander-conditional exception for other
+#: cards) and Arena's "conjure ... cards named" all keep the format's limit.
+_COPY_EXCEPTION = re.compile(
+    r"^A deck can have (?:(any number) of|up to (\w+)) cards named (.+)\.$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+#: Number words an "up to <word>" exception may use. The corpus uses seven (Seven Dwarves) and nine
+#: (Nazgûl); a word outside this map is not read, so the card keeps the format's limit.
+_NUMBER_WORDS: dict[str, int] = {
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+
+
+def copy_exception(card: Card) -> int | Literal["any"] | None:
+    """The copy limit the card's own text sets; None when it sets none.
+
+    Reads ``oracle_text`` line by line for one of the two exception wordings
+    (:data:`_COPY_EXCEPTION`), counting a line only when the name it gives is the card's own
+    (compared case-insensitively). Only ``oracle_text`` is read: no exception card in the corpus
+    is multi-faced (checked 2026-12-18), so faces are left out rather than guessed at.
+
+    Every misread falls back to ``None``, which keeps the format's limit: a line naming another
+    card, an unknown number word, or any other wording. A wrong ``None`` only ever reports a
+    copy-count violation the card's text would have lifted; it never passes an illegal deck.
+
+    Args:
+        card: The card whose text to read.
+
+    Returns:
+        ``"any"`` for "A deck can have any number of cards named <its name>.", the number for
+        "A deck can have up to <number word> cards named <its name>.", and ``None`` otherwise.
+
+    Examples:
+        >>> copy_exception(relentless_rats)  # "A deck can have any number of cards named ..."
+        'any'
+        >>> copy_exception(nazgul)  # "A deck can have up to nine cards named Nazgûl."
+        9
+        >>> copy_exception(lightning_bolt) is None
+        True
+    """
+    own_name = card.name.casefold()
+    for match in _COPY_EXCEPTION.finditer(card.oracle_text):
+        any_number, word, named = match.groups()
+        if named.strip().casefold() != own_name:
+            continue
+        if any_number:
+            return "any"
+        limit = _NUMBER_WORDS.get(word.casefold())
+        if limit is not None:
+            return limit
+    return None
+
 
 #: Formats whose copy limit is 1 (basics exempt). Matched against the lowercase
 #: Scryfall legality key (``validate_deck`` lowercases ``format`` defensively).
@@ -304,7 +376,6 @@ UncheckedRuleName = Literal[
     "commander_eligibility",
     "color_identity",
     "rotation",
-    "copy_exceptions",
 ]
 """The closed vocabulary of a format's known rules this module does **not** check.
 
@@ -318,12 +389,10 @@ UNCHECKED_ORDER: tuple[UncheckedRuleName, ...] = (
     "commander_eligibility",
     "color_identity",
     "rotation",
-    "copy_exceptions",
 )
 """The order unchecked rules are listed in, declared like :data:`CHECK_ORDER`.
 
-Whole-deck construction rules first, then rotation, then the per-card copy exceptions, which
-every recognised format lists and which therefore always come last.
+Whole-deck construction rules first, then rotation.
 """
 
 _COMMANDER_STYLE: tuple[UncheckedRuleName, ...] = (
@@ -334,31 +403,31 @@ _COMMANDER_STYLE: tuple[UncheckedRuleName, ...] = (
 )
 
 UNCHECKED_RULES: dict[str, tuple[UncheckedRuleName, ...]] = {
-    "alchemy": ("rotation", "copy_exceptions"),
-    "brawl": (*_COMMANDER_STYLE, "copy_exceptions"),
-    "commander": (*_COMMANDER_STYLE, "copy_exceptions"),
-    "competitivebrawl": (*_COMMANDER_STYLE, "copy_exceptions"),
-    "duel": (*_COMMANDER_STYLE, "copy_exceptions"),
-    "future": ("rotation", "copy_exceptions"),
+    "alchemy": ("rotation",),
+    "brawl": _COMMANDER_STYLE,
+    "commander": _COMMANDER_STYLE,
+    "competitivebrawl": _COMMANDER_STYLE,
+    "duel": _COMMANDER_STYLE,
+    "future": ("rotation",),
     # Singleton with no commander: its own deck and sideboard size, but no commander or
     # color-identity rule.
-    "gladiator": ("deck_size", "sideboard_size", "copy_exceptions"),
-    "historic": ("copy_exceptions",),
-    "legacy": ("copy_exceptions",),
-    "modern": ("copy_exceptions",),
-    "oathbreaker": (*_COMMANDER_STYLE, "copy_exceptions"),
-    "oldschool": ("copy_exceptions",),
-    "pauper": ("copy_exceptions",),
-    "paupercommander": (*_COMMANDER_STYLE, "copy_exceptions"),
-    "penny": ("rotation", "copy_exceptions"),
-    "pioneer": ("copy_exceptions",),
-    "predh": (*_COMMANDER_STYLE, "copy_exceptions"),
-    "premodern": ("copy_exceptions",),
-    "standard": ("rotation", "copy_exceptions"),
-    "standardbrawl": (*_COMMANDER_STYLE, "rotation", "copy_exceptions"),
-    "timeless": ("copy_exceptions",),
-    "tlr": ("copy_exceptions",),
-    "vintage": ("copy_exceptions",),
+    "gladiator": ("deck_size", "sideboard_size"),
+    "historic": (),
+    "legacy": (),
+    "modern": (),
+    "oathbreaker": _COMMANDER_STYLE,
+    "oldschool": (),
+    "pauper": (),
+    "paupercommander": _COMMANDER_STYLE,
+    "penny": ("rotation",),
+    "pioneer": (),
+    "predh": _COMMANDER_STYLE,
+    "premodern": (),
+    "standard": ("rotation",),
+    "standardbrawl": (*_COMMANDER_STYLE, "rotation"),
+    "timeless": (),
+    "tlr": (),
+    "vintage": (),
 }
 """Which of a format's known rules go unchecked, for **every** member of ``_KNOWN_FORMATS``.
 
@@ -366,10 +435,11 @@ Hand-maintained, and pinned total by ``test_format_check.py::TestUncheckedRules`
 added to ``_KNOWN_FORMATS`` without an entry here fails by name. Each value follows
 :data:`UNCHECKED_ORDER`. An unrecognised or empty format has no entry and gets an empty list,
 because its ``unknown_format`` violation and the advisory rows already say what was skipped.
+A format with ``()`` leaves none of its known rules unchecked.
 
-``copy_exceptions`` is listed for every format, Standard included (Brad, 2026-11-10): no format
-checks cards that allow more copies than the limit (Relentless Rats, Seven Dwarves). Restricted
-cards are absent on purpose, because ``restricted_card`` checks them.
+Copy exceptions (Relentless Rats, Seven Dwarves) are absent because :func:`validate_deck` reads
+them from the card's text (:func:`copy_exception`), and restricted cards are absent because
+``restricted_card`` checks them.
 """
 
 _UNCHECKED_DETAIL: dict[UncheckedRuleName, str] = {
@@ -395,10 +465,6 @@ _UNCHECKED_DETAIL: dict[UncheckedRuleName, str] = {
         "Rotation exposure in {format} was not checked: the local card data carries no set "
         "release dates."
     ),
-    "copy_exceptions": (
-        "Cards that allow more copies than {format}'s copy limit (such as Relentless Rats) were "
-        "not recognized; the limit was applied to them like any other card."
-    ),
 }
 """One sentence per unchecked rule, naming the format. Data on the wire, like a row's detail."""
 
@@ -408,7 +474,6 @@ UNCHECKED_PHRASES: dict[UncheckedRuleName, str] = {
     "commander_eligibility": "commander eligibility",
     "color_identity": "color identity",
     "rotation": "rotation exposure",
-    "copy_exceptions": "copy exceptions",
 }
 """A short noun phrase per unchecked rule, for the ``validate_deck`` tool's one-line message."""
 
@@ -481,6 +546,12 @@ def validate_deck(
       ``restricted`` is also limited to 1, reported as ``restricted_card``
       (``singleton`` when the format is singleton too). A card gets at most one
       copy-count violation: the tightest applicable limit wins.
+    - **Copy exceptions:** a card whose own text sets a copy limit
+      (:func:`copy_exception`) uses that limit instead of both the 4-copy and the
+      singleton limit: "any number" cards are never over it, and an "up to N"
+      card over N is a ``copy_limit`` violation naming its own limit, in every
+      format, singleton included. A restricted card stays at one copy and a
+      banned card stays banned whatever its text.
     - **Format legality:** each distinct card must be ``legal`` or ``restricted``
       in ``format``. A card whose legality is exactly ``banned`` is reported as
       ``banned_card``; anything else (``not_legal``, a missing key) is reported
@@ -491,9 +562,7 @@ def validate_deck(
 
     The 60-card / 15-sideboard limits apply regardless of ``format`` (Phase-1
     scope, D-1.6b); the per-card legality check and the copy limit are
-    format-aware. Commander/Brawl 100-card minima remain out of scope, as do
-    "any number of copies" exemption cards (Seven Dwarves etc.) — the singleton
-    rule shares the plain copy limit's blindness there.
+    format-aware. Commander/Brawl 100-card minima remain out of scope.
 
     Because those size limits are **not** format-aware, the ``min_deck_size``
     violation deliberately does not attribute its minimum to ``format``: it
@@ -576,13 +645,34 @@ def validate_deck(
     # formats cap non-basics at 1 copy (rule="singleton"); a card restricted in a
     # known format is capped at 1 too (rule="restricted_card"); everything else at
     # 4. One copy-count violation per card at most: the tightest limit wins, and
-    # singleton names it when both apply.
+    # singleton names it when both apply. A card's own copy exception replaces the
+    # 4-copy and singleton limits but never the restricted one: "any" exempts it
+    # like a basic land, and going over "up to N" is copy_limit in every format,
+    # because the card's own limit is what broke, not the singleton rule.
     singleton = format in _SINGLETON_FORMATS
     for card_id, total in combined_counts.items():
         card = card_by_id[card_id]
+        if is_basic_land(card):
+            continue
         restricted = known_format and card.legalities.get(format) == "restricted"
+        exception = None if restricted else copy_exception(card)
+        if exception == "any":
+            continue
+        if isinstance(exception, int):
+            if total > exception:
+                violations.append(
+                    DeckViolation(
+                        rule="copy_limit",
+                        card_name=card.name,
+                        detail=(
+                            f"{total} copies of '{card.name}'; its own text allows up to "
+                            f"{exception}."
+                        ),
+                    )
+                )
+            continue
         max_copies = 1 if singleton or restricted else _MAX_COPIES
-        if is_basic_land(card) or total <= max_copies:
+        if total <= max_copies:
             continue
         if singleton:
             violations.append(

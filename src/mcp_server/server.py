@@ -1083,15 +1083,19 @@ def build_server(
         ``games`` is given — card availability on those platforms (union of games
         across all printings). A restricted card is legal at 1 copy; more than one
         is a ``restricted_card`` violation (``singleton`` in a singleton format). A
-        banned card is a ``banned_card`` violation and a card not in the format a
-        ``format_legality`` one. ``format`` is case-insensitive (lowercased before
-        use); ``format``/``games`` are per-call parameters (no server-side
-        state). Returns a report listing every violation; ``report.is_legal`` is
-        the overall verdict. ``report.unchecked`` lists the format's known rules
-        that were NOT checked (each ``{rule, detail}``: ``deck_size``,
-        ``sideboard_size``, ``commander_eligibility``, ``color_identity``,
-        ``rotation``, ``copy_exceptions``), and ``message`` names them after "Not checked:" — a
-        legal verdict covers only the rules checked, never the ones listed there.
+        card whose own text sets a copy limit ("A deck can have any number of
+        cards named ..." / "up to nine cards named ...") uses that limit instead
+        of 4 or 1; over an "up to N" limit is ``copy_limit`` in every format, and
+        a restricted card stays at 1. A banned card is a ``banned_card`` violation
+        and a card not in the format a ``format_legality`` one. ``format`` is
+        case-insensitive (lowercased before use); ``format``/``games`` are
+        per-call parameters (no server-side state). Returns a report listing
+        every violation; ``report.is_legal`` is the overall verdict.
+        ``report.unchecked`` lists the format's known rules that were NOT checked
+        (each ``{rule, detail}``: ``deck_size``, ``sideboard_size``,
+        ``commander_eligibility``, ``color_identity``, ``rotation``), and
+        ``message`` names them after "Not checked:" — a legal verdict covers only
+        the rules checked, never the ones listed there.
 
         Args:
             deck_id: The deck id (from ``create_deck`` or ``list_decks``).

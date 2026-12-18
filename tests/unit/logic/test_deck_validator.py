@@ -542,6 +542,7 @@ def _vd_card(
     legalities: dict[str, str] | None = None,
     games: list[str] | None = None,
     cmc: float = 1.0,
+    oracle_text: str = "",
 ) -> Card:
     """Build a Card for validate_deck tests (standard-legal, all platforms by default)."""
     return Card(
@@ -551,7 +552,7 @@ def _vd_card(
         mana_cost="{R}",
         cmc=cmc,
         type_line=type_line,
-        oracle_text="",
+        oracle_text=oracle_text,
         rarity="common",
         set_code="TST",
         set_name="Test Set",
@@ -1039,3 +1040,211 @@ class TestValidateDeckSingleton:
         assert any(v.rule == "singleton" for v in report.violations)
         # Legality resolved via the lowercased key — no all-cards format_legality storm.
         assert not any(v.rule == "format_legality" for v in report.violations)
+
+
+# --- Copy exceptions: a card's own text sets its copy limit (backlog bug 13) ---
+
+#: Every format the copy-exception tests use, legal for every card unless a test says otherwise.
+_EXCEPTION_FORMATS = ("standard", "modern", "vintage", "commander", "brawl")
+
+_RATS_TEXT = (
+    "Whenever Relentless Rats enters, it gets +1/+1 for each other creature named "
+    "Relentless Rats you control.\nA deck can have any number of cards named Relentless Rats."
+)
+_NAZGUL_TEXT = (
+    "Deathtouch\nWhen this creature enters, the Ring tempts you.\n"
+    "A deck can have up to nine cards named Nazgûl."
+)
+_DWARVES_TEXT = (
+    "Seven Dwarves gets +1/+1 for each other creature named Seven Dwarves you control.\n"
+    "A deck can have up to seven cards named Seven Dwarves."
+)
+
+
+def _exception_card(
+    name: str, oracle_text: str, *, legalities: dict[str, str] | None = None
+) -> Card:
+    """A non-basic card carrying *oracle_text*, legal in every test format by default."""
+    return _vd_card(
+        name.lower().replace(" ", "-"),
+        name,
+        oracle_text=oracle_text,
+        legalities=legalities or dict.fromkeys(_EXCEPTION_FORMATS, "legal"),
+    )
+
+
+def _filled_deck(card: Card, copies: int, *, size: int = 60) -> Deck:
+    """*copies* of *card* plus Wastes up to *size*, so only the card can break a rule."""
+    wastes = _vd_card(
+        "wastes",
+        "Wastes",
+        type_line="Basic Land",
+        cmc=0.0,
+        legalities=dict.fromkeys(_EXCEPTION_FORMATS, "legal"),
+    )
+    return _vd_deck([_vd_deck_card(card, copies), _vd_deck_card(wastes, max(size - copies, 0))])
+
+
+_COPY_COUNT_RULES = ("copy_limit", "singleton", "restricted_card")
+
+
+def _copy_count_violations(report: DeckValidationReport) -> list[tuple[str, str | None, str]]:
+    return [
+        (v.rule, v.card_name, v.detail) for v in report.violations if v.rule in _COPY_COUNT_RULES
+    ]
+
+
+class TestValidateDeckCopyExceptions:
+    """A card whose own oracle text sets its copy limit uses that limit, in every format."""
+
+    def test_any_number_in_a_singleton_format_is_legal(self) -> None:
+        """AC1: 30 Relentless Rats + 70 Wastes is a legal Commander deck."""
+        rats = _exception_card("Relentless Rats", _RATS_TEXT)
+
+        report = validate_deck(_filled_deck(rats, 30, size=100), format="commander")
+
+        assert report.violations == []
+        assert report.is_legal is True
+
+    def test_any_number_in_a_four_copy_format_is_legal(self) -> None:
+        """AC1: 30 Relentless Rats + 30 basics breaks no copy limit in Standard."""
+        rats = _exception_card("Relentless Rats", _RATS_TEXT)
+
+        report = validate_deck(_filled_deck(rats, 30), format="standard")
+
+        assert report.violations == []
+
+    def test_nine_nazgul_are_a_legal_brawl_deck(self) -> None:
+        """AC2, the reproduction: nine Nazgûl and 91 Wastes is a legal Brawl deck."""
+        nazgul = _exception_card("Nazgûl", _NAZGUL_TEXT)
+
+        report = validate_deck(_filled_deck(nazgul, 9, size=100), format="brawl")
+
+        assert report.violations == []
+        assert report.is_legal is True
+
+    @pytest.mark.parametrize("format", ["brawl", "standard"])
+    def test_ten_nazgul_are_one_copy_limit_violation_naming_nine(self, format: str) -> None:
+        """AC2: one over the card's own limit is ``copy_limit`` in every format, singleton
+        included, and its detail names the card's own limit rather than the format's."""
+        nazgul = _exception_card("Nazgûl", _NAZGUL_TEXT)
+
+        report = validate_deck(_filled_deck(nazgul, 10, size=100), format=format)
+
+        assert _copy_count_violations(report) == [
+            ("copy_limit", "Nazgûl", "10 copies of 'Nazgûl'; its own text allows up to 9.")
+        ]
+        assert report.is_legal is False
+
+    def test_seven_dwarves_above_four_are_legal(self) -> None:
+        """AC2: an "up to seven" limit is above the 4-copy limit, and seven copies pass."""
+        dwarves = _exception_card("Seven Dwarves", _DWARVES_TEXT)
+
+        report = validate_deck(_filled_deck(dwarves, 7), format="standard")
+
+        assert report.violations == []
+
+    def test_eight_seven_dwarves_name_seven(self) -> None:
+        dwarves = _exception_card("Seven Dwarves", _DWARVES_TEXT)
+
+        report = validate_deck(_filled_deck(dwarves, 8), format="standard")
+
+        assert _copy_count_violations(report) == [
+            (
+                "copy_limit",
+                "Seven Dwarves",
+                "8 copies of 'Seven Dwarves'; its own text allows up to 7.",
+            )
+        ]
+
+    def test_copies_are_counted_across_both_boards(self) -> None:
+        """The card's own limit counts both boards, like every copy limit."""
+        dwarves = _exception_card("Seven Dwarves", _DWARVES_TEXT)
+        deck = _filled_deck(dwarves, 6)
+        deck.deck_cards.append(_vd_deck_card(dwarves, 2, sideboard=True))
+
+        report = validate_deck(deck, format="standard")
+
+        assert [v.rule for v in report.violations] == ["copy_limit"]
+
+    def test_restricted_card_stays_at_one_whatever_its_text(self) -> None:
+        """AC3: a restricted card whose text allows any number is still capped at one."""
+        rats = _exception_card("Relentless Rats", _RATS_TEXT, legalities={"vintage": "restricted"})
+
+        report = validate_deck(_filled_deck(rats, 2), format="vintage")
+
+        assert _copy_count_violations(report) == [
+            (
+                "restricted_card",
+                "Relentless Rats",
+                "2 copies of 'Relentless Rats'; it is restricted in vintage (max 1 copy).",
+            )
+        ]
+
+    def test_banned_card_stays_banned_whatever_its_text(self) -> None:
+        """AC3: a banned card whose text allows any number is still ``banned_card``."""
+        rats = _exception_card("Relentless Rats", _RATS_TEXT, legalities={"modern": "banned"})
+
+        report = validate_deck(_filled_deck(rats, 2), format="modern")
+
+        assert [(v.rule, v.card_name) for v in report.violations] == [
+            ("banned_card", "Relentless Rats")
+        ]
+        assert report.is_legal is False
+
+    @pytest.mark.parametrize(
+        "oracle_text",
+        [
+            pytest.param(
+                "DCI ruling — A deck can have only one card named Mimic.", id="dci-ruling"
+            ),
+            pytest.param("A deck can have only one card named Mimic.", id="only-one"),
+            pytest.param(
+                "A deck can have any number of cards named Relentless Rats.", id="another-name"
+            ),
+            pytest.param("A deck can have up to twelve cards named Mimic.", id="unknown-number"),
+            pytest.param(
+                "Your deck may have any number of cards named Mimic.", id="your-deck-may-have"
+            ),
+            pytest.param(
+                "Megalegendary (Your deck can have only one copy of this card.)",
+                id="megalegendary",
+            ),
+            pytest.param(
+                "When Mimic enters, conjure four cards named Mimic into your library.",
+                id="conjure",
+            ),
+            pytest.param(
+                "Whenever Mimic attacks, a deck can have any number of cards named Mimic.",
+                id="mid-line",
+            ),
+            pytest.param("", id="no-text"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("format", "copies", "expected_rule", "expected_detail"),
+        [
+            ("standard", 5, "copy_limit", "5 copies of 'Mimic' (max 4 for non-basic cards)."),
+            (
+                "brawl",
+                2,
+                "singleton",
+                "2 copies of 'Mimic'; brawl is a singleton format (max 1 copy of any non-basic "
+                "card).",
+            ),
+        ],
+    )
+    def test_lookalike_texts_keep_the_format_limit(
+        self,
+        oracle_text: str,
+        format: str,
+        copies: int,
+        expected_rule: str,
+        expected_detail: str,
+    ) -> None:
+        """AC3: text that only resembles an exception falls back to the format's limit."""
+        mimic = _exception_card("Mimic", oracle_text)
+
+        report = validate_deck(_filled_deck(mimic, copies), format=format)
+
+        assert _copy_count_violations(report) == [(expected_rule, "Mimic", expected_detail)]
