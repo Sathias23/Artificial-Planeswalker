@@ -3,7 +3,7 @@ title: 'Card summaries show every face''s cost and rules text'
 type: bugfix
 ticket: '1'
 created: '2026-12-18'
-status: in-review
+status: done
 baseline_revision: '5d93409feab815c568766b973cd0c2ea762f514d'
 route: full
 route_source: auto

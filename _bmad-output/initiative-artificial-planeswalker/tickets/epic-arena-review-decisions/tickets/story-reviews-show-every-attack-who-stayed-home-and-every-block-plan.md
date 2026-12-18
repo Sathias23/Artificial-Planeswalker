@@ -3,7 +3,7 @@ title: 'Reviews show every attack, who stayed home and every block'
 type: feature
 ticket: '3'
 created: '2026-12-18'
-status: review
+status: done
 baseline_revision: 'b620282b4e0f2d4a20acfe02720e7713da439141'
 route: full
 route_source: auto

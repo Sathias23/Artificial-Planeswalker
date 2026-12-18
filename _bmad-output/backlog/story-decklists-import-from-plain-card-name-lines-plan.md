@@ -3,7 +3,7 @@ title: 'Decklists import from plain card-name lines'
 type: feature
 ticket: '2'
 created: '2026-12-18'
-status: in-review
+status: done
 baseline_revision: '5d93409feab815c568766b973cd0c2ea762f514d'
 route: full
 route_source: auto
