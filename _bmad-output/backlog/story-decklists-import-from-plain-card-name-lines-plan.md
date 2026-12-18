@@ -96,8 +96,43 @@ context: []
 - Half-qualified guard alone, the `_SET_CODE_TOKEN_RE` condition planted out: `full suite (-m 'not integration'): 3898 collected, 2 failed, 0 errored, exit 1`, both R5 cases RED. File restored and byte-compared.
 - After the fix: the three verification files `69 passed`; ruff check, ruff format --check, mypy src/ and mypy src/ --platform win32 clean; `uv run pytest` `3939 passed, 2 skipped`.
 
+**Review patches (2026-12-19):**
+- Parenthetical accept side, `_SET_CODE_TOKEN_RE` planted to `\([^()]+\)`: `full suite (-m 'not integration'): 3900 collected, 1 failed, 0 errored, exit 1`, RED `test_import_decklist_parenthetical_names_import_on_the_accepted_side`. File restored, `git diff --exit-code` clean.
+- Headerless summary, `if headerless` planted to `if False`: `full suite (-m 'not integration'): 3900 collected, 1 failed, 0 errored, exit 1`, RED `test_import_decklist_headerless_plain_list_says_a_header_is_missing`. File restored, `git diff --exit-code` clean.
+- Art-printing case, the `ART_CARD_TYPE_LINE` exclusion planted out of `card.py`: `full suite (-m 'not integration'): 3900 collected, 3 failed, 0 errored, exit 1`, RED `test_import_decklist_art_card_twin_never_makes_a_name_ambiguous` plus the two resolver tests. File restored, `git diff --exit-code` clean.
+- Real-data fixture: a missing Clearwater row now fails by name instead of skipping; no probe (it changes the test's own environment check, not product code).
+- After the patches: `plugin/` rebuilt; ruff check, ruff format --check, mypy src/ and mypy src/ --platform win32 clean; `uv run pytest -m "not integration"` `3898 passed, 2 skipped, 43 deselected`; the three verification files `71 passed` against the local `cards.db`.
+- Deviation from the Never list (lines before a section header): plain lines before any header now parse, so they reach the existing "card line appears before a … section" message with name and quantity filled, instead of the expected-format message, and a list holding only such lines gets a summary that names the missing header. Retry and partial-result semantics are unchanged.
+
 **Commands:**
 - `uv run python -m scripts.probe_harness --expect-red '<new test node id>'` (each new test, before the fix) -- expected: harness proof line, pasted below.
 - `uv run pytest tests/integration/mcp_server/test_deck_import_tool.py tests/integration/mcp_server/test_deck_import_real_data.py tests/integration/mcp_server/test_card_name_resolution.py` -- expected: pass (real-data file runs locally, skips without the DB).
 - `uv run ruff check .`; `uv run ruff format --check .`; `uv run mypy src/`; `uv run mypy src/ --platform win32`; `uv run pytest` -- expected: clean.
 - `uv run python -m scripts.build_plugin` then `git status plugin/` -- expected: regenerated tree committed.
+
+## Code Review
+
+### 2026-12-19
+
+**Code review complete.** 0 `decision-needed`, 7 `patch`, 2 `defer`, 9 rejected.
+
+- [x] [Review][Patch] A blank-line-separated sideboard in a plain list silently lands in the mainboard: say in the skill and tool description that a blank line does not end a section, so a `Sideboard` header goes above the sideboard block [.claude/skills/magic-deckbuilding/SKILL.md:58]
+- [x] [Review][Patch] The parenthetical trade-off's accept side is untested: a spaced parenthetical imports plain, and `1 Hazmat Suit (Used) (UST) 12` imports qualified [tests/integration/mcp_server/test_deck_import_tool.py:889]
+- [x] [Review][Patch] Headerless plain lines reach the untested before-section branch and the summary says "no parseable Arena card lines": pin it in a test, say a header is missing, record the deviation from the Never list [src/mcp_server/tools/deck_import.py:527]
+- [x] [Review][Patch] The tool description reads Arena-only and never says card lines need a section header (README row too) [src/mcp_server/server.py:593]
+- [x] [Review][Patch] The parenthetical cost is misstated ("ends in") and missing from the skill's recovery advice [CHANGELOG.md:18]
+- [x] [Review][Patch] The real-data test skips where its docstring promises a failure when a Clearwater row is gone [tests/integration/mcp_server/test_deck_import_real_data.py:60]
+- [x] [Review][Patch] The synthetic art row copies the playable printing; give it `AZNR` 25 and add a qualified art-printing case [tests/integration/mcp_server/test_deck_import_tool.py:924]
+- [x] [Review][Defer] `4x Card Name` and `SB: 2 Card Name` lines still fail [src/mcp_server/tools/deck_import.py:58] — deferred: pre-existing; broader deck-site formats belong to epic-reliable-deck-workflows entry 4
+- [x] [Review][Defer] The story's risk note and this plan's `review: none` pin predate R6, which changes the shared resolver behind every name-taking tool [story Notes] — deferred: the fix edits the ticket file; for Brad when marking done
+
+**Rejected**
+
+- Half-qualified line gets the generic message: false; R5 requires the expected-format diagnostic "as today".
+- add_card_to_deck and the other name tools have no art-card test (raised twice): false; they call the same `CardRepository.resolve_name` the lookup test drives, and the sync seam is covered through find_similar.
+- `groupdict().get` loosens typing: low; harm only on a future misspelt group, and the fix is a parse-branch refactor.
+- Findings paragraph duplicated in plan and story: false; the copies do not contradict.
+- A digit line under `About` is now reported instead of skipped: false; qualified lines already were, and the old skip silently dropped card lines.
+- No plain line under Companion: false; the section comes from the header line, independent of line shape, and Companion mapping is tested.
+- Requirements tested through the tool-layer function: false; that is the file's established entry point, and the real-data test drives the MCP server.
+- Mixed-list test omits total_lines: false; it is `len(results)`, independent of line kind.

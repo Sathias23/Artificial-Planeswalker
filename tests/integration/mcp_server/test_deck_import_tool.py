@@ -908,6 +908,90 @@ async def test_import_decklist_half_qualified_line_is_invalid_not_a_name(
     ]
 
 
+def _named_card(card_id: str, name: str, *, set_code: str, collector_number: str) -> CardModel:
+    return CardModel(
+        id=card_id,
+        name=name,
+        printed_name=None,
+        oracle_id=f"oracle-{card_id}",
+        mana_cost="{1}",
+        cmc=1.0,
+        type_line="Artifact",
+        oracle_text="",
+        rarity="common",
+        set_code=set_code,
+        set_name="Test Set",
+        collector_number=collector_number,
+        colors=[],
+        color_identity=[],
+        legalities={},
+    )
+
+
+async def test_import_decklist_parenthetical_names_import_on_the_accepted_side(
+    seeded_card_db,
+) -> None:
+    """R5's other side: a spaced parenthetical stays part of a plain name, and a one-word
+    parenthetical imports through the qualified form."""
+    async with seeded_card_db() as session:
+        session.add_all(
+            [
+                _named_card(
+                    "card-need-for-speed",
+                    "Need for Speed (Not the Odyssey One)",
+                    set_code="UNK",
+                    collector_number="7",
+                ),
+                _named_card(
+                    "card-hazmat-used", "Hazmat Suit (Used)", set_code="UST", collector_number="12"
+                ),
+            ]
+        )
+        await session.commit()
+    deck_id = await _create_saved_deck(seeded_card_db)
+    arena_export = "Deck\n1 Need for Speed (Not the Odyssey One)\n1 Hazmat Suit (Used) (UST) 12\n"
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(session, deck_id=deck_id, arena_export=arena_export)
+
+    assert result.status == "ok"
+    assert [
+        (line.status, line.name, line.set_code, line.collector_number, line.card_id)
+        for line in result.results
+    ] == [
+        ("ok", "Need for Speed (Not the Odyssey One)", None, None, "card-need-for-speed"),
+        ("ok", "Hazmat Suit (Used)", "UST", "12", "card-hazmat-used"),
+    ]
+
+
+async def test_import_decklist_headerless_plain_list_says_a_header_is_missing(
+    seeded_card_db,
+) -> None:
+    """Plain lines before any section header each report it, and the summary names the fix."""
+    deck_id = await _create_saved_deck(seeded_card_db)
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(
+            session, deck_id=deck_id, arena_export="4 Lightning Bolt\n2 Counterspell\n"
+        )
+        loaded = await load_deck(session, deck_id=deck_id)
+
+    assert result.status == "invalid"
+    assert result.message == (
+        "The export has card lines but no Commander, Deck, Companion, or Sideboard header above "
+        "them; add a Deck header (and a Sideboard header above any sideboard)."
+    )
+    assert [(line.status, line.quantity, line.name) for line in result.results] == [
+        ("invalid", 4, "Lightning Bolt"),
+        ("invalid", 2, "Counterspell"),
+    ]
+    assert result.results[0].message == (
+        "Line 1: card line appears before a Commander, Deck, Companion, or Sideboard section."
+    )
+    assert loaded.deck is not None
+    assert loaded.deck.cards == []
+
+
 async def test_import_decklist_malformed_line_message_names_both_shapes(seeded_card_db) -> None:
     """The expected-format message offers the plain and the qualified line shape."""
     deck_id = await _create_saved_deck(seeded_card_db)
@@ -921,7 +1005,16 @@ async def test_import_decklist_malformed_line_message_names_both_shapes(seeded_c
     assert result.results[1].message == f"Line 3: {_EXPECTED_FORMAT}"
 
 
-def _pathway(card_id: str, name: str, *, oracle_id: str, type_line: str) -> CardModel:
+def _pathway(
+    card_id: str,
+    name: str,
+    *,
+    oracle_id: str,
+    type_line: str,
+    set_code: str,
+    collector_number: str,
+    legalities: dict[str, str],
+) -> CardModel:
     return CardModel(
         id=card_id,
         name=name,
@@ -932,12 +1025,12 @@ def _pathway(card_id: str, name: str, *, oracle_id: str, type_line: str) -> Card
         type_line=type_line,
         oracle_text="",
         rarity="rare",
-        set_code="ZNR",
+        set_code=set_code,
         set_name="Zendikar Rising",
-        collector_number="260",
+        collector_number=collector_number,
         colors=[],
         color_identity=["U", "B"],
-        legalities={"modern": "legal"},
+        legalities=legalities,
     )
 
 
@@ -954,22 +1047,32 @@ async def test_import_decklist_art_card_twin_never_makes_a_name_ambiguous(
                     "Clearwater Pathway // Clearwater Pathway",
                     oracle_id="oracle-clearwater-art",
                     type_line="Card // Card",
+                    set_code="AZNR",
+                    collector_number="25",
+                    legalities={},
                 ),
                 _pathway(
                     "card-clearwater",
                     "Clearwater Pathway // Murkwater Pathway",
                     oracle_id="oracle-clearwater",
                     type_line="Land // Land",
+                    set_code="ZNR",
+                    collector_number="260",
+                    legalities={"modern": "legal"},
                 ),
             ]
         )
         await session.commit()
     deck_id = await _create_saved_deck(seeded_card_db)
-    arena_export = "Deck\n1 Clearwater Pathway\n\nSideboard\n1 Clearwater Pathway (ZNR) 260\n"
+    # The art card's own printing (``AZNR`` 25) picks nothing either: the name still decides.
+    arena_export = (
+        "Deck\n1 Clearwater Pathway\n1 Clearwater Pathway (AZNR) 25\n"
+        "\nSideboard\n1 Clearwater Pathway (ZNR) 260\n"
+    )
 
     async with seeded_card_db() as session:
         result = await import_decklist(session, deck_id=deck_id, arena_export=arena_export)
 
     assert result.status == "ok"
-    assert [line.status for line in result.results] == ["ok", "ok"]
-    assert [line.card_id for line in result.results] == ["card-clearwater", "card-clearwater"]
+    assert [line.status for line in result.results] == ["ok", "ok", "ok"]
+    assert [line.card_id for line in result.results] == ["card-clearwater"] * 3

@@ -59,6 +59,9 @@ _PLAIN_LINE_RE = re.compile(r"^(?P<quantity>\d+)\s+(?P<name>.+)$")
 # A set-code-shaped ``(TOKEN)`` (no whitespace inside) in a plain line's name means the line is a
 # half-qualified Arena line, not a card name. Spaced parentheticals stay part of the name.
 _SET_CODE_TOKEN_RE = re.compile(r"\([^()\s]+\)")
+_BEFORE_SECTION_MESSAGE = (
+    "card line appears before a Commander, Deck, Companion, or Sideboard section."
+)
 _EXPECTED_FORMAT_MESSAGE = (
     "expected 'QUANTITY Card Name' or 'QUANTITY Card Name (SET) COLLECTOR' under a "
     "Commander, Deck, Companion, or Sideboard section."
@@ -279,10 +282,7 @@ def _parse_arena_export(
                     name=name,
                     set_code=set_code,
                     collector_number=collector_number,
-                    message=(
-                        "card line appears before a Commander, Deck, Companion, "
-                        "or Sideboard section."
-                    ),
+                    message=_BEFORE_SECTION_MESSAGE,
                 )
             )
             continue
@@ -527,12 +527,19 @@ async def import_decklist(
     items, parsed_count = _parse_arena_export(arena_export)
     if parsed_count == 0:
         invalid_results = [item for item in items if isinstance(item, DeckImportLineResult)]
+        headerless = any(item.message.endswith(_BEFORE_SECTION_MESSAGE) for item in invalid_results)
         return DeckImportResult(
             status="invalid",
             deck_id=deck_id,
             results=invalid_results,
             total_lines=len(invalid_results),
-            message="The export contains no parseable Arena card lines.",
+            message=(
+                "The export has card lines but no Commander, Deck, Companion, or Sideboard "
+                "header above them; add a Deck header (and a Sideboard header above any "
+                "sideboard)."
+                if headerless
+                else "The export contains no parseable Arena card lines."
+            ),
         )
 
     try:

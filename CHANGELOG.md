@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   freely with qualified ones, through the same name resolution, summing and counts; a plain
   line reports `set_code` and `collector_number` as null. A line with a set code but no
   collector number (`4 Card Name (SET)`, or one with trailing extras such as `*F*`) stays
-  `invalid` rather than being read as a card name, so a card whose name ends in a one-word
-  parenthetical (`Hazmat Suit (Used)`) needs the qualified form.
+  `invalid` rather than being read as a card name, so a card whose name holds a one-word
+  parenthetical (`Hazmat Suit (Used)`) needs the qualified form. Card lines still need a
+  section header: a list with none now says so, and a blank line does not end a section,
+  so a sideboard needs its own `Sideboard` header.
 
 ### Fixed
 

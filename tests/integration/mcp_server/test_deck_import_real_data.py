@@ -58,14 +58,14 @@ async def _read_rows() -> list[dict[str, Any]] | None:
 
 @pytest.fixture(scope="module")
 def clearwater_rows() -> dict[str, dict[str, Any]]:
-    """Read the real rows once; skip the module when the database or either row is absent."""
+    """Read the real rows once; skip without a database, fail when either row is gone."""
     rows = asyncio.run(_read_rows())
     if rows is None:
         pytest.skip("cards.db not initialized — run initialize_database (fresh checkout has no DB)")
     by_name = {row["name"]: row for row in rows}
     missing = sorted({_PLAYABLE, _ART} - set(by_name))
     if missing:
-        pytest.skip(f"this cards.db snapshot has no {missing}")
+        pytest.fail(f"this cards.db has no {missing}; Scryfall renamed or dropped a row")
     return by_name
 
 

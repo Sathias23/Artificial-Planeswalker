@@ -58,8 +58,11 @@ You need either a saved `deck_id` or a pasted decklist.
 - **Persisting can partially fail, line by line.** A decklist of `4 Card Name (SET) 123` or plain
   `4 Card Name` lines (mixed freely) under `Commander` / `Deck` / `Sideboard` / `Companion` saves in
   one call with `mcp__artificial-planeswalker__import_decklist` (`deck_id` of a deck from
-  `create_deck`, `arena_export`); add a `Deck` header above a bare list. A set code without a
-  collector number (`4 Card Name (SET)`) is `invalid` — drop the set code or add the number. Each
+  `create_deck`, `arena_export`); add a `Deck` header above a bare list, and a `Sideboard` header
+  above its sideboard — a blank line does not end a section, so an unheaded sideboard imports into
+  the mainboard. A set code without a collector number (`4 Card Name (SET)`) is `invalid` — drop
+  the set code or add the number; a card whose name holds a one-word parenthetical
+  (`Hazmat Suit (Used)`) needs the full qualified form (`1 Hazmat Suit (Used) (UST) 12`). Each
   line answers `ok`, `ambiguous` (see its `matches`), `not_found`, `invalid`
   (malformed, or a quantity outside 1 to 250), `exists` (the card was already in that board of the
   deck — its quantity is unchanged; use `set_card_quantity`) or `error`. Lines naming the same card
