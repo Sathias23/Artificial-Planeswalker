@@ -81,6 +81,10 @@ context: []
 - Real-log check (`Player.log` games_back=1, the game the plan calls game 1): T9 shows an attack and a stayed-home line, T10 shows the opponent's attack and `no creature blocked (you); could block: ...`, T11 an attack, two stayed home and the opponent's block. `Player-prev.log` shows the opponent's blocks and a declined block (T20).
 - Flags for review: (1) a card name containing a comma makes a comma-joined list (stayed home, could block) ambiguous to read; the Design Notes' format was kept. (2) The board still names an opponent's `isFacedown` object that carries a card number (`_object_name`), as the plan left it; the event line hides it. (3) The operator's own block commit is assumed to be `BlockState_Blocking` (no log holds one).
 
+- Orchestrator re-check (2026-12-18), after the diff was read whole: the full gate is clean again (ruff check, ruff format --check, mypy src/ on both platforms, pytest 3942 passed, 2 skipped). The harness was re-run with baseline `b620282` `src/arena*` planted over the new tests and all 15 node ids passed as `--expect-red`, harness exit 0: `full suite (-m 'not integration'): 3903 collected, 15 failed, 0 errored, exit 1`. The tree was restored and checked with `git diff --exit-code`. A masked real-log read agrees with the implementer's: Player.log games_back=1 T9 stayed home, T10 no block; Player-prev.log T15 attack names the planeswalker, T20 no block.
+- The comma problem (flag 1) is real for legendary names ("Name, Title"). It was not fixed because the frozen matrix spells the lists `A, B` and `; could attack:`. A separator change, such as `; ` between creatures and `, could attack:` before the list, needs Brad's sign-off on the frozen wording.
+- Status stays `review`, not the workflow's `built`, per Brad's stop-at-review rule; review was `none` because Brad runs it.
+
 ## Plan Change Log
 
 ## Review Triage Log
