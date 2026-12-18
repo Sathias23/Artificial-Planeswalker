@@ -71,6 +71,8 @@ _PUBLIC_ZONES = {
     "ZoneType_Command",
 }
 _HAND_ZONE = "ZoneType_Hand"
+# What a combat line calls a creature this player cannot see.
+_FACE_DOWN = "a face-down creature"
 _MATCH_COMPLETED = "MatchGameRoomStateType_MatchCompleted"
 
 
@@ -639,6 +641,28 @@ class SnapshotBuilder:
             ability = self._cards.ability_text(event.ability_id, card)
             detail = f": {ability}" if ability else ""
             return f"{prefix}{card or 'a card'} ability ({who or 'a player'}){detail}"
+        return self._describe_combat(event, prefix, who or "a player", card or _FACE_DOWN)
+
+    def _describe_combat(self, event: GameEvent, prefix: str, who: str, card: str) -> str | None:
+        """Word an attack, a block, or what was offered and not used."""
+        creatures = ", ".join(self._grp_name(grp_id) or _FACE_DOWN for grp_id in event.grp_ids)
+        if event.kind == "attack":
+            target = (
+                self._seat(event.target_seat)
+                if event.target_seat is not None
+                else self._grp_name(event.target_grp_id) or "a permanent"
+            )
+            return f"{prefix}{card} ({who}) attacked {target}"
+        if event.kind == "block":
+            return f"{prefix}{card} ({who}) blocked {creatures}"
+        if event.kind == "stayed_home":
+            return f"{prefix}stayed home ({who}): {creatures}"
+        if event.kind == "no_attack":
+            return f"{prefix}no creature attacked ({who}); could attack: {creatures}"
+        if event.kind == "could_block":
+            return f"{prefix}could block ({who}): {creatures}"
+        if event.kind == "no_block":
+            return f"{prefix}no creature blocked ({who}); could block: {creatures}"
         return None
 
     # -- result -------------------------------------------------------------------------------

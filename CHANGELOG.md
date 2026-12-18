@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A review sees every attack, who stayed home and every block.** `read_game_state` showed
+  combat only as damage lines, so a creature that stayed home, an attack on a planeswalker
+  and a declined block never reached a review. `recent_events` now lists each attack of
+  either player with what it attacked (`Grizzly Bears (you) attacked opponent`, or `you`, or
+  a planeswalker or battle by name) and each block (`Grizzly Bears (you) blocked Serra
+  Angel`), once per combat however often Arena repeats it. For your own declarations it also
+  lists what Arena offered and went unused: `stayed home (you): ...`, `no creature attacked
+  (you); could attack: ...`, `could block (you): ...` and `no creature blocked (you); could
+  block: ...`. An All Attack reads like any other attack. The opponent's face-down creature
+  reads as `a face-down creature`, and a combat detail of a shape the reader does not know
+  costs only its own line. The new lines count toward `recent_events` like any other event.
+
 ## [0.9.3] - 2026-12-18
 
 ### Added
