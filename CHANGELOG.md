@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A review sees every attack, who stayed home and every block.** `read_game_state` showed
+  combat only as damage lines, so a creature that stayed home, an attack on a planeswalker
+  and a declined block never reached a review. `recent_events` now lists each attack of
+  either player with what it attacked (`Grizzly Bears (you) attacked opponent`, or `you`, or
+  a planeswalker or battle by name) and each block (`Grizzly Bears (you) blocked Serra
+  Angel`), once per combat however often Arena repeats it. For your own declarations it also
+  lists what Arena offered: `stayed home (you): ...` for the attackers left unused, `no
+  creature attacked (you); could attack: ...`, `could block (you): ...` (every creature
+  offered, the blockers included) and `no creature blocked (you); could block: ...`, with
+  creatures separated by `; ` because a card name may hold a comma. An All Attack reads like
+  any other attack. The opponent's face-down creature
+  reads as `a face-down creature`, and a combat detail of a shape the reader does not know
+  costs only its own line. The new lines count toward `recent_events` like any other event.
+
 - **A decklist of plain card names imports.** `import_decklist` accepted only Arena's
   `4 Card Name (SET) 123` lines, so a list of `4 Card Name` lines failed whole even though
   the set code never picks a printing. Plain lines now import under the same sections, mixed

@@ -69,3 +69,4 @@ Verify: run `read_game_state` on a synthetic log of one game with each case abov
 - Decision: 2026-12-18, Brad: the attack, stay-home and block lines go into `recent_events`, the list a review already reads, not a new result field.
 - Decision: 2026-12-18, Brad: risk lowered from medium (set 2026-12-16, when combat was expected to read the client's own messages) to low, after the finding above: the story reads shapes the reader already handles.
 - Decision: 2026-12-18, Brad: requirements and verification approved.
+- Decision: 2026-12-19, Brad: combat lists separate creatures with `; `, since card names hold commas.

@@ -14,6 +14,13 @@ the state they came from so that an undo can take back the events of the states 
 Each annotation is recorded once: an undo resends the annotations of the state it restores, under
 the ids they already had.
 
+Combat is the other thing it interprets, from the objects rather than the annotations: an attack or
+a block is recorded when a creature turns attacking or blocking, which the engine reports once per
+creature per combat however often a later state repeats it. What a player chose not to do shows
+nowhere in the state, so the creatures Arena offered this player as attackers or blockers are kept
+from its two declare requests until the step is settled, by one of them committing or by the game
+moving past the step with none committed.
+
 A log holds every game played since the client started, so :class:`GameHistory` replays it into
 one tracker per game, starting a new one at each game's connect message. Nothing carries from one
 game to the next but the match room, which is announced before the game it belongs to connects.
@@ -28,7 +35,7 @@ import logging
 import sys
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -40,6 +47,15 @@ _CONNECT = "GREMessageType_ConnectResp"
 _GAME_STATES = {"GREMessageType_GameStateMessage", "GREMessageType_QueuedGameStateMessage"}
 _UNDO = "GameStateUpdate_Undo"
 _STACK = "ZoneType_Stack"
+_ATTACKING = "AttackState_Attacking"
+_BLOCKING = "BlockState_Blocking"
+_DECLARE_ATTACKERS = "GREMessageType_DeclareAttackersReq"
+_DECLARE_BLOCKERS = "GREMessageType_DeclareBlockersReq"
+# Where each declare request keeps its offered creatures: the body, its list, the id in each entry.
+_OFFERS = {
+    _DECLARE_ATTACKERS: ("declareAttackersReq", "attackers", "attackerInstanceId"),
+    _DECLARE_BLOCKERS: ("declareBlockersReq", "blockers", "blockerInstanceId"),
+}
 
 
 @dataclass(frozen=True)
@@ -48,15 +64,19 @@ class GameEvent:
 
     Attributes:
         turn: The turn number the event happened in, when known.
-        kind: ``turn``, ``zone``, ``damage``, ``life``, ``counter``, ``token`` or ``ability``.
+        kind: ``turn``, ``zone``, ``damage``, ``life``, ``counter``, ``token``, ``ability``,
+            ``attack``, ``block``, ``stayed_home``, ``no_attack``, ``could_block`` or
+            ``no_block``.
         seat: The player the event belongs to (who cast, drew or lost life), when known.
         grp_id: The card or token involved, when its identity is visible to this player.
+        grp_ids: The cards an event names in a list: the attackers a creature blocked, or the
+            creatures offered as attackers or blockers. ``None`` for one this player cannot see.
         category: The engine's own zone-transfer category (``CastSpell``, ``Draw``, ``Destroy``).
         source_zone: The zone type a card left (``ZoneType_Hand``).
         destination_zone: The zone type a card arrived in.
         amount: Damage dealt, life changed (signed) or counters changed (signed).
-        target_seat: The player damaged.
-        target_grp_id: The permanent damaged.
+        target_seat: The player damaged or attacked.
+        target_grp_id: The permanent damaged or attacked.
         ability_id: The ability that triggered or was activated.
         counter_type: The engine's counter-kind number.
         game_state_id: The game state whose message reported it.
@@ -66,6 +86,7 @@ class GameEvent:
     kind: str
     seat: int | None = None
     grp_id: int | None = None
+    grp_ids: tuple[int | None, ...] = ()
     category: str | None = None
     source_zone: str | None = None
     destination_zone: str | None = None
@@ -75,6 +96,27 @@ class GameEvent:
     ability_id: int | None = None
     counter_type: int | None = None
     game_state_id: int | None = None
+
+
+@dataclass
+class _Offer:
+    """The creatures Arena offered this player in one declare step, kept until it is settled.
+
+    Attributes:
+        step: The turn, phase and step the request came in; the game leaving it settles the offer.
+        turn: The turn number, for the line the offer ends in.
+        game_state_id: The game state the first request was sent at.
+        creatures: Each creature offered, by instance id, with its card, in the order offered.
+            A re-sent request adds to it.
+        settled_in: The game state in which one of the creatures committed, once one has; a
+            request re-sent after that is absorbed rather than opening a new offer.
+    """
+
+    step: tuple[Any, Any, Any]
+    turn: int | None
+    game_state_id: int
+    creatures: dict[int, int | None] = field(default_factory=dict)
+    settled_in: int | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +176,11 @@ def _room_match_id(room: dict[str, Any]) -> str | None:
     return None
 
 
+def _becomes(game_object: dict[str, Any], before: dict[str, Any], key: str, value: str) -> bool:
+    """Whether ``game_object`` has ``key`` at ``value`` and the object it replaces did not."""
+    return game_object.get(key) == value and before.get(key) != value
+
+
 def _starts_turn(annotation: dict[str, Any]) -> bool:
     types = annotation.get("type")
     return isinstance(types, list) and "AnnotationType_NewTurnStarted" in types
@@ -188,6 +235,8 @@ class GameTracker:
         self._recorded: dict[int, int] = {}
         # The latest room naming each match, for pinning the room to this game's own match.
         self._rooms_by_match: dict[str, dict[str, Any]] = {}
+        # This player's open attack and block offers, by the request type that made them.
+        self._offers: dict[str, _Offer] = {}
         self._reset_board()
         if room is not None:
             self._take_room(room)
@@ -265,9 +314,14 @@ class GameTracker:
                 game_state_id=_int(message.get("gameStateId")),
                 message=message,
             )
+            if message_type in _OFFERS:
+                self._take_offer(message_type, message)
 
     def _apply_game_state(self, state: dict[str, Any]) -> None:
         game_state_id = _int(state.get("gameStateId"))
+        # The objects this state's objects replace: a full state replaces the whole board, so a
+        # creature it resends mid-combat is compared with the one it had before, not with nothing.
+        replaced = self.objects
         if state.get("type") == _FULL_STATE:
             self._reset_board()
             self.players = {}
@@ -287,6 +341,7 @@ class GameTracker:
                     for annotation_id, recorded_in in self._recorded.items()
                     if recorded_in <= rolled_back_to
                 }
+                self._roll_back_offers(rolled_back_to)
         elif self.pending is not None and game_state_id > self.pending.game_state_id:
             # The engine only moves on once the decision has been answered.
             self.pending = None
@@ -313,14 +368,25 @@ class GameTracker:
         for zone in _dicts(state.get("zones")):
             if isinstance(zone.get("zoneId"), int):
                 self.zones[zone["zoneId"]] = zone
+        attacks: list[int] = []
+        blocks: list[int] = []
         for game_object in _dicts(state.get("gameObjects")):
-            if isinstance(game_object.get("instanceId"), int):
-                self.objects[game_object["instanceId"]] = game_object
+            instance_id = game_object.get("instanceId")
+            if isinstance(instance_id, int):
+                before = replaced.get(instance_id) or {}
+                self.objects[instance_id] = game_object
+                if _becomes(game_object, before, "attackState", _ATTACKING):
+                    attacks.append(instance_id)
+                if _becomes(game_object, before, "blockState", _BLOCKING):
+                    blocks.append(instance_id)
         for annotation in _dicts(state.get("persistentAnnotations")):
             if isinstance(annotation.get("id"), int):
                 self.annotations[annotation["id"]] = annotation
         for annotation_id in _ints(state.get("diffDeletedPersistentAnnotationIds")):
             self.annotations.pop(annotation_id, None)
+
+        # Combat comes first: an attack trigger or the damage in the same state follows from it.
+        self._record_combat(attacks, blocks)
 
         # Events are read before deletions are applied: an annotation may name an object this
         # same message removes.
@@ -358,6 +424,17 @@ class GameTracker:
         game_object = self.objects.get(instance_id) if isinstance(instance_id, int) else None
         grp_id = game_object.get("grpId") if game_object else None
         return grp_id if isinstance(grp_id, int) and grp_id > 0 else None
+
+    def _visible_grp_id(self, instance_id: Any) -> int | None:
+        """Return an object's card, or ``None`` for the opponent's face-down creature."""
+        game_object = self.objects.get(instance_id) if isinstance(instance_id, int) else None
+        if (
+            game_object
+            and game_object.get("isFacedown")
+            and game_object.get("controllerSeatId") != self.seat
+        ):
+            return None
+        return self._grp_id(instance_id)
 
     def _event(self, turn: int | None, kind: str, **fields: Any) -> None:
         """Record an event of ``turn`` in the current game state."""
@@ -471,6 +548,131 @@ class GameTracker:
                     grp_id=self._grp_id(affector) or ability.get("objectSourceGrpId"),
                     ability_id=ability.get("grpId"),
                 )
+
+    # -- combat -------------------------------------------------------------------------------
+
+    def _step(self) -> tuple[Any, Any, Any]:
+        info = self.turn_info
+        return info.get("turnNumber"), info.get("phase"), info.get("step")
+
+    def _take_offer(self, message_type: str, message: dict[str, Any]) -> None:
+        """Keep the creatures a declare request offers this player, adding to an open offer.
+
+        A request of a shape not seen before offers nothing, so it can cost a stayed-home or a
+        could-block line but never invent one.
+        """
+        body_key, list_key, id_key = _OFFERS[message_type]
+        body = message.get(body_key)
+        entries = body.get(list_key) if isinstance(body, dict) else None
+        if not isinstance(entries, list):
+            return
+        offered = [entry.get(id_key) for entry in _dicts(entries)]
+        creatures = [instance_id for instance_id in offered if isinstance(instance_id, int)]
+        offer = self._offers.get(message_type)
+        if offer is None:
+            if not creatures:
+                return
+            offer = _Offer(
+                step=self._step(),
+                turn=self.turn_info.get("turnNumber"),
+                game_state_id=_int(message.get("gameStateId")),
+            )
+            self._offers[message_type] = offer
+        for instance_id in creatures:
+            offer.creatures[instance_id] = self._grp_id(instance_id)
+
+    def _roll_back_offers(self, rolled_back_to: int) -> None:
+        """Forget the offers an undo takes back, and reopen those whose settling it took back."""
+        self._offers = {
+            message_type: offer
+            for message_type, offer in self._offers.items()
+            if offer.game_state_id <= rolled_back_to
+        }
+        for offer in self._offers.values():
+            if offer.settled_in is not None and offer.settled_in > rolled_back_to:
+                offer.settled_in = None
+
+    def _record_combat(self, attacks: list[int], blocks: list[int]) -> None:
+        """Record the attacks and blocks this state committed, and settle the offers it ends.
+
+        A creature that turned attacking or blocking counts as committed even when its line is
+        dropped for a shape not seen before, so it is never listed as having stayed home.
+        """
+        turn = self.turn_info.get("turnNumber")
+        for instance_id in attacks:
+            attacker = self.objects[instance_id]
+            attack_info = attacker.get("attackInfo")
+            target = attack_info.get("targetId") if isinstance(attack_info, dict) else None
+            if not isinstance(target, int):
+                continue
+            is_player = target in self.players
+            self._event(
+                turn,
+                "attack",
+                seat=_seat_of(attacker),
+                grp_id=self._visible_grp_id(instance_id),
+                target_seat=target if is_player else None,
+                target_grp_id=None if is_player else self._visible_grp_id(target),
+            )
+        self._settle(_DECLARE_ATTACKERS, attacks, turn)
+
+        for instance_id in blocks:
+            blocker = self.objects[instance_id]
+            block_info = blocker.get("blockInfo")
+            attackers = block_info.get("attackerIds") if isinstance(block_info, dict) else None
+            blocked = tuple(self._visible_grp_id(attacker) for attacker in _ints(attackers))
+            if blocked:
+                self._event(
+                    turn,
+                    "block",
+                    seat=_seat_of(blocker),
+                    grp_id=self._visible_grp_id(instance_id),
+                    grp_ids=blocked,
+                )
+        self._settle(_DECLARE_BLOCKERS, blocks, turn)
+
+        # An offer the game has moved past with nothing committed was declined.
+        step = self._step()
+        for message_type, offer in list(self._offers.items()):
+            if offer.step == step:
+                continue
+            del self._offers[message_type]
+            if offer.settled_in is None:
+                kind = "no_attack" if message_type == _DECLARE_ATTACKERS else "no_block"
+                self._event(
+                    offer.turn, kind, seat=self.seat, grp_ids=tuple(offer.creatures.values())
+                )
+
+    def _settle(self, message_type: str, committed: list[int], turn: int | None) -> None:
+        """Settle an open offer once one of its creatures has committed.
+
+        Every attacker turns attacking in the same state, so the offered attackers that did not
+        then stayed home. A blocking offer is listed whole: which creatures blocked is already on
+        the block lines.
+        """
+        offer = self._offers.get(message_type)
+        if offer is None or offer.settled_in is not None:
+            return
+        if not offer.creatures.keys() & set(committed):
+            return
+        offer.settled_in = self.game_state_id
+        if message_type == _DECLARE_ATTACKERS:
+            stayed = tuple(
+                grp_id
+                for instance_id, grp_id in offer.creatures.items()
+                if instance_id not in committed
+            )
+            if stayed:
+                self._event(turn, "stayed_home", seat=self.seat, grp_ids=stayed)
+        else:
+            self._event(
+                turn, "could_block", seat=self.seat, grp_ids=tuple(offer.creatures.values())
+            )
+
+
+def _seat_of(game_object: dict[str, Any]) -> int | None:
+    seat = game_object.get("controllerSeatId")
+    return seat if isinstance(seat, int) else None
 
 
 class GameHistory:
