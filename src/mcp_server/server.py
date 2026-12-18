@@ -590,11 +590,18 @@ def build_server(
 
     @mcp.tool()
     async def import_decklist(deck_id: str, arena_export: str) -> DeckImportResult:
-        """Bulk-add an MTG Arena export to an existing saved deck.
+        """Bulk-add a decklist (an MTG Arena export or a plain card list) to a saved deck.
 
-        Accepts Arena's ``Commander`` / ``Deck`` / ``Sideboard`` / ``Companion``
-        sections with card lines shaped like ``1 Card Name (SET) 123``; the
-        optional ``About`` / ``Name`` metadata block is skipped. Commander
+        Card lines sit under ``Commander`` / ``Deck`` / ``Sideboard`` / ``Companion``
+        header lines, shaped like ``1 Card Name (SET) 123`` or plain ``1 Card Name``
+        (a plain line reports ``set_code`` and ``collector_number`` as null). A card
+        line before any header is ``invalid``, so add a ``Deck`` header above a bare
+        list. A blank line does not end a section: put a ``Sideboard`` header above a
+        sideboard, or its cards import into the mainboard. A line with a set code but
+        no collector number, such as ``1 Card Name (SET)``, is ``invalid``, never read
+        as a name; a card whose name holds a one-word parenthetical needs the
+        qualified form (``1 Hazmat Suit (Used) (UST) 12``). The optional
+        ``About`` / ``Name`` metadata block is skipped. Commander
         entries become mainboard cards **flagged as commanders**; Deck entries
         become unflagged mainboard cards; Sideboard and Companion entries
         become sideboard cards.
@@ -618,7 +625,8 @@ def build_server(
 
         Args:
             deck_id: Existing saved deck id from ``create_deck`` or ``list_decks``.
-            arena_export: The complete Arena export text to parse and import.
+            arena_export: The complete decklist text (Arena export or plain list) to
+                parse and import.
 
         Returns:
             A structured summary with imported line/copy totals and per-line outcomes.

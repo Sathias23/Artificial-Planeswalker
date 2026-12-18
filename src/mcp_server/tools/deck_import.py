@@ -1,4 +1,11 @@
-"""Bulk Arena-export import for an existing saved deck."""
+"""Bulk Arena-export import for an existing saved deck.
+
+A card line is either Arena's qualified ``QUANTITY Card Name (SET) COLLECTOR`` or a plain
+``QUANTITY Card Name``. Both resolve by name alone (set codes and collector numbers never pick a
+printing); a plain line reports no set or collector. A plain-shaped line whose name holds a
+set-code-shaped ``(TOKEN)`` (``1 Lightning Bolt (M11)``, ``1 Lightning Bolt (M11) 149 *F*``) is
+half-qualified and ``invalid``, never read as a name.
+"""
 
 import logging
 import re
@@ -47,6 +54,18 @@ _CARD_LINE_RE = re.compile(
     r"^(?P<quantity>\d+)\s+(?P<name>.+)\s+"
     r"\((?P<set_code>[^()\s]+)\)\s+(?P<collector_number>\S+)$"
 )
+# A plain ``QUANTITY Card Name`` line, tried only after ``_CARD_LINE_RE`` fails.
+_PLAIN_LINE_RE = re.compile(r"^(?P<quantity>\d+)\s+(?P<name>.+)$")
+# A set-code-shaped ``(TOKEN)`` (no whitespace inside) in a plain line's name means the line is a
+# half-qualified Arena line, not a card name. Spaced parentheticals stay part of the name.
+_SET_CODE_TOKEN_RE = re.compile(r"\([^()\s]+\)")
+_BEFORE_SECTION_MESSAGE = (
+    "card line appears before a Commander, Deck, Companion, or Sideboard section."
+)
+_EXPECTED_FORMAT_MESSAGE = (
+    "expected 'QUANTITY Card Name' or 'QUANTITY Card Name (SET) COLLECTOR' under a "
+    "Commander, Deck, Companion, or Sideboard section."
+)
 
 
 class DeckImportLineResult(BaseModel):
@@ -63,7 +82,8 @@ class DeckImportLineResult(BaseModel):
 
     ``sideboard`` and ``commander`` are both derived from the line's section
     (``commander`` is True exactly for ``Commander``-section lines); either is
-    None when no section could be determined.
+    None when no section could be determined. ``set_code`` and ``collector_number``
+    are None for a plain ``QUANTITY Card Name`` line.
     """
 
     line_number: int
@@ -113,15 +133,15 @@ class DeckImportResult(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class _ParsedArenaLine:
-    """Parsed representation of one valid Arena card line."""
+    """Parsed representation of one valid card line (qualified, or plain with no set/collector)."""
 
     line_number: int
     raw_line: str
     section: ArenaSection
     quantity: int
     name: str
-    set_code: str
-    collector_number: str
+    set_code: str | None
+    collector_number: str | None
 
     @property
     def sideboard(self) -> bool:
@@ -166,6 +186,9 @@ def _parse_arena_export(
 ) -> tuple[list[_ParsedArenaLine | DeckImportLineResult], int]:
     """Parse an Arena export, retaining invalid card lines in source order.
 
+    A line is tried as qualified (``_CARD_LINE_RE``) first, then as plain (``_PLAIN_LINE_RE``);
+    a plain match whose name holds a set-code-shaped ``(TOKEN)`` is not a card line.
+
     Returns:
         The ordered card-line items and the number of syntactically valid card lines.
     """
@@ -192,6 +215,10 @@ def _parse_arena_export(
 
         match = _CARD_LINE_RE.fullmatch(stripped)
         if match is None:
+            plain = _PLAIN_LINE_RE.fullmatch(stripped)
+            if plain is not None and _SET_CODE_TOKEN_RE.search(plain.group("name")) is None:
+                match = plain
+        if match is None:
             # Metadata lines under ``About`` (e.g. ``Name <deck name>``) are not
             # card lines; skip them without emitting a result.
             if in_metadata:
@@ -206,10 +233,7 @@ def _parse_arena_export(
                     line_number=line_number,
                     raw_line=raw_line,
                     section=result_section,
-                    message=(
-                        "expected 'QUANTITY Card Name (SET) COLLECTOR' under a "
-                        "Commander, Deck, Companion, or Sideboard section."
-                    ),
+                    message=_EXPECTED_FORMAT_MESSAGE,
                 )
             )
             continue
@@ -217,8 +241,9 @@ def _parse_arena_export(
         quantity_text = match.group("quantity")
         normalized_quantity = quantity_text.lstrip("0") or "0"
         name = match.group("name").strip()
-        set_code = match.group("set_code")
-        collector_number = match.group("collector_number")
+        groups = match.groupdict()
+        set_code = groups.get("set_code")
+        collector_number = groups.get("collector_number")
 
         if not name:
             items.append(
@@ -257,10 +282,7 @@ def _parse_arena_export(
                     name=name,
                     set_code=set_code,
                     collector_number=collector_number,
-                    message=(
-                        "card line appears before a Commander, Deck, Companion, "
-                        "or Sideboard section."
-                    ),
+                    message=_BEFORE_SECTION_MESSAGE,
                 )
             )
             continue
@@ -452,7 +474,10 @@ async def import_decklist(
     resolved first, then all resolvable lines are written in **one transaction**:
     a line that fails to resolve (unknown, ambiguous, malformed, or already in
     that board) is reported and never blocks the others, but if the single write
-    itself fails nothing is added and the result is ``error``. Set and collector
+    itself fails nothing is added and the result is ``error``. A card line is the
+    qualified ``QUANTITY Card Name (SET) COLLECTOR`` or a plain ``QUANTITY Card
+    Name`` (reported with no set or collector); a plain line holding a set-code-shaped
+    ``(TOKEN)`` is ``invalid``. Set and collector
     annotations are reported but do not constrain name resolution because card
     rows represent aggregated oracle identities rather than every printing, so
     lines naming the same card for the same board (two Arena printings of one
@@ -502,12 +527,19 @@ async def import_decklist(
     items, parsed_count = _parse_arena_export(arena_export)
     if parsed_count == 0:
         invalid_results = [item for item in items if isinstance(item, DeckImportLineResult)]
+        headerless = any(item.message.endswith(_BEFORE_SECTION_MESSAGE) for item in invalid_results)
         return DeckImportResult(
             status="invalid",
             deck_id=deck_id,
             results=invalid_results,
             total_lines=len(invalid_results),
-            message="The export contains no parseable Arena card lines.",
+            message=(
+                "The export has card lines but no Commander, Deck, Companion, or Sideboard "
+                "header above them; add a Deck header (and a Sideboard header above any "
+                "sideboard)."
+                if headerless
+                else "The export contains no parseable Arena card lines."
+            ),
         )
 
     try:

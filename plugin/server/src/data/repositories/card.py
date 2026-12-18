@@ -4,6 +4,8 @@ Also home of the one card-name resolver every name-taking tool calls: an exact `
 match on ``name`` or ``printed_name`` (served by the ``ix_cards_*_nocase`` indexes), then an
 escaped substring read collapsed to one card per Oracle id, ordered by name and capped at
 :data:`MAX_NAME_MATCHES` + 1 rows so the caller learns whether more matched without reading them.
+The substring read skips art-series and insert cards (type line :data:`ART_CARD_TYPE_LINE`), which
+are named after the playable card they show and would otherwise make its partial name ambiguous.
 The statements are built once (:func:`_exact_name_statement`, :func:`_partial_name_statement`) and
 run on either seam: :meth:`CardRepository.resolve_name` on the async session, and
 :func:`resolve_name_on_connection` on the sync sqlite-vec connection, which compiles the same
@@ -37,6 +39,10 @@ GamesFilter = list[str] | None
 #: The most candidates a name resolution returns; the partial read fetches one more to learn
 #: whether the list was cut (:attr:`NameResolution.more`).
 MAX_NAME_MATCHES = 10
+
+#: The type line of art-series cards and other non-playable inserts (``Clearwater Pathway //
+#: Clearwater Pathway``, ``aznr`` 25). The partial name step skips them; the exact step does not.
+ART_CARD_TYPE_LINE = "Card // Card"
 
 #: The SQLite dialect the sync seam compiles statements with. ``named`` so a ``%`` in a compiled
 #: ``LIKE`` stays a single ``%`` (the ``pyformat`` style would double it) and parameters bind by
@@ -208,7 +214,9 @@ class CardRepository(BaseRepository):
         Strips ``name``; a blank one resolves to nothing without a query. Otherwise an exact
         case-insensitive match on ``name`` or ``printed_name`` (first printing by id) wins; failing
         that, a literal substring match on either (``%`` and ``_`` are not wildcards), one card per
-        Oracle id, in name order, reading at most :data:`MAX_NAME_MATCHES` + 1 rows. One partial
+        Oracle id, in name order, reading at most :data:`MAX_NAME_MATCHES` + 1 rows. The substring
+        step skips ``Card // Card`` art cards (:data:`ART_CARD_TYPE_LINE`), so an art card never
+        competes with the playable card it shows; it is still found by its full name. One partial
         match is the card; several are ``matches``, with ``more`` saying whether the list was cut.
 
         Args:
@@ -288,9 +296,10 @@ class CardRepository(BaseRepository):
         """Find cards whose name or printed name contains ``query`` (case-insensitive, literal).
 
         One card per Oracle ID (no duplicate printings), in name order, at most ``limit`` of
-        them. ``%`` and ``_`` in ``query`` match themselves. Optionally filters by format legality
-        and game availability. The tools resolve names through :meth:`resolve_name`; this is the
-        bare substring read for scripts.
+        them, never a ``Card // Card`` art card (:data:`ART_CARD_TYPE_LINE`). ``%`` and ``_`` in
+        ``query`` match themselves. Optionally filters by format legality and game availability.
+        The tools resolve names through :meth:`resolve_name`; this is the bare substring read for
+        scripts.
 
         Args:
             query: Partial name to search for (case-insensitive, matches name OR printed_name)
@@ -705,6 +714,8 @@ def _partial_name_statement(
 ) -> Select[Any]:
     """The partial step: an escaped substring match on ``name`` OR ``printed_name``.
 
+    Rows typed :data:`ART_CARD_TYPE_LINE` (art-series cards and inserts) are excluded.
+
     One card per Oracle id, ordered by name then id, at most ``limit`` rows (by default one more
     than :data:`MAX_NAME_MATCHES`, so the caller can tell a full list from a cut one). ``columns``
     must include ``CardModel.id`` and ``CardModel.oracle_id`` (the one-per-Oracle filter reads
@@ -715,7 +726,11 @@ def _partial_name_statement(
         or_(
             CardModel.name.ilike(pattern, escape=LIKE_ESCAPE),
             CardModel.printed_name.ilike(pattern, escape=LIKE_ESCAPE),
-        )
+        ),
+        # Art-series and insert cards are typed ``Card // Card`` and named after the card they
+        # show, so they would make every partial name of that card ambiguous. None is playable;
+        # the exact step still reaches one by its full name.
+        CardModel.type_line != ART_CARD_TYPE_LINE,
     )
     stmt = CardRepository._apply_format_filter(stmt, format_filter)
     stmt = CardRepository._apply_games_filter(stmt, games)
