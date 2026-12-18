@@ -163,3 +163,45 @@ One validator rather than a helper at each of eight call sites: it reaches every
 - `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src/`, `uv run mypy src/ --platform win32`, `uv run pytest` -- clean.
 - `uv run pytest -m integration tests/integration/mcp_server/test_card_summary_faces_real_data.py` -- passes on the local DB.
 - `uv run python -m scripts.build_plugin` -- `plugin/` regenerated and committed.
+
+## Code Review
+
+### 2026-12-19
+
+**Code review complete.** 0 `decision-needed`, 8 `patch`, 4 `defer`, 9 rejected. Lenses: blind-hunter, edge-case-hunter, verification-gap, intent-alignment (none failed).
+
+- [x] [Review][Patch] Ambiguous matches from `import_decklist`, `remove_card_from_deck` and `set_card_quantity` are untested: add `_SLASHED` cases (a qualified `1 // (TST) 1` import line, and name `//` for remove and set-quantity) asserting `_EXPECTED` [src/mcp_server/tools/deck_import.py:580]
+- [x] [Review][Patch] The repeats-collapse branch of `joined_face_values` is untested: seed a reversible row with two identical non-empty faces (Reckoner Bankbuster shape) and expect each value once [src/data/schemas/card.py:220]
+- [x] [Review][Patch] The gearhulk fixture is an art-series `Card // Card` row, so its ambiguous-add case raises `KeyError` once backlog story 2's partial-step art-card filter lands: drop it from that parametrization and describe it as an art-series row [tests/integration/mcp_server/test_card_summary_faces.py:352]
+- [x] [Review][Patch] Repeated face values are shown once and nothing says so: add it to the `CardSummary` docstring and the skill lines [src/data/schemas/card.py:246]
+- [x] [Review][Patch] Descriptions of tools returning `matches` (add/remove/set-quantity/import) don't say how faces read: add the faces clause [src/mcp_server/server.py:254]
+- [x] [Review][Patch] The real-data test's oracle repeats the production join: also assert known literals (Legion's Landing `{W}`, Stomp's text) and that Bolt has no faces [tests/integration/mcp_server/test_card_summary_faces_real_data.py:51]
+- [x] [Review][Patch] The real-data test builds its sqlite URI by stripping `read_only_url`'s output: build it directly from `REAL_DATABASE_FILE` [tests/integration/mcp_server/test_card_summary_faces_real_data.py:39]
+- [x] [Review][Patch] CHANGELOG headline says "Double-faced cards" though adventure and split cards are fixed too: name multi-faced cards [CHANGELOG.md:12]
+- [x] [Review][Defer] Transform and MDFC summaries still show `colors: []` (importer derives colours from faces only for reversible cards) [src/data/importers/transformers.py:324] — deferred: pre-existing; the ticket's Boundaries forbid changing colours
+- [x] [Review][Defer] `search_cards` keyword/oracle-text filters and the semantic index read only the empty top-level `oracle_text` [src/data/repositories/card.py:611] — deferred: pre-existing; the index is out of scope (tool-issues 8)
+- [x] [Review][Defer] `detect_synergies` skips every multi-faced card's text (each rule checks top-level `oracle_text`) [src/logic/synergy.py:144] — deferred: pre-existing
+- [x] [Review][Defer] `card.py`'s header says `CardSummary` reaches the companion OpenAPI via `DeckCardSummary`; `openapi.json` holds neither [src/data/schemas/card.py:5] — deferred: pre-existing stale comment
+
+**Patches applied (2026-12-19)**
+
+- Tests: a reversible Reckoner Bankbuster row (both faces `{2}` and one text, top-level text empty, as on the real row) joins the seven-surface parametrization; the art-series `Card // Card` gearhulk row is relabelled and left out of the partial-name `//` cases (`_AMBIGUOUS`), which now also cover `remove_card_from_deck`, `set_card_quantity` and an `import_decklist` line `1 // (TST) 1`. With backlog story 2's partial-step art-card filter applied on top, the file still passes (57 passed).
+- Real-data test: the source URI is built from `REAL_DATABASE_FILE` directly; Legion's Landing (`{W}`, front and back fragments) and Bonecrusher Giant (`{2}{R} // {1}{R}`, front and Stomp fragments) are pinned as literals, and Lightning Bolt is asserted to have no faces.
+- Docs: the `CardSummary` docstring and the four skill lines say a repeated face value is shown once; the `add_card_to_deck`, `set_card_quantity`, `import_decklist` and `remove_card_from_deck` descriptions say how a multi-faced match reads; the CHANGELOG headline names multi-faced cards.
+- Probe (repeats collapse; `if text not in distinct:` planted to `if True:`; tree staged, reverted with `git checkout`, `git diff --exit-code src/data/schemas/card.py` clean):
+  `full suite (-m 'not integration'): 3945 collected, 5 failed, 0 errored, exit 1`, RED exactly the five `[bankbuster]` surface cases (load_deck, search_cards, find_similar seed, find_similar hits, semantic search).
+- Probe (the import, remove and set-quantity `matches` built from `c.model_dump(exclude={"card_faces"})`, add-card left intact; tree staged, reverted, `git diff --exit-code src/mcp_server/tools/` clean):
+  `full suite (-m 'not integration'): 3945 collected, 12 failed, 0 errored, exit 1`, RED exactly `test_ambiguous_{import_line,remove_card,set_quantity}_matches_show_every_face[landing|smashing|giant|fire-ice]`.
+- Real-data literals (integration-marked, so outside the harness): with the face order reversed in both `joined_face_values` and the test's own `_face_join`, `pytest tests/integration/mcp_server/test_card_summary_faces_real_data.py -m integration` failed (`AssertionError: Bonecrusher Giant // Stomp`); reverted, `git diff --exit-code` clean.
+- Gate: `ruff check`, `ruff format --check`, `mypy src/`, `mypy src/ --platform win32` clean; `pytest -m "not integration"` 3943 passed, 2 skipped; the integration files touched (`test_card_summary_faces_real_data.py`, `test_find_similar_tool.py`, `test_semantic_search_tool.py`, `test_rag_eval.py`) 4 passed on the local `cards.db`. `scripts.build_plugin` rebuilt `plugin/`.
+
+**Rejected**
+
+- Face readers in `classifiers.py` / `mana_base.py` / `card_statistics.py` disagree with the new join — low: they serve different purposes (role text, cast-face pips); reconciling is a refactor.
+- Skipping empty face values loses face alignment — false: the frozen matrix sets Legion's Landing to `{W}`, and the docstring and skills state the rule.
+- `decode_card_faces` raises on malformed JSON (two lenses) — false: a JSON column written by the importer; 0 invalid or non-array rows in the real DB; same contract as the colours decoder.
+- Plan AC IDs don't line up — low: the matrix sits in the frozen intent block.
+- Validator's `getattr(..., None)` path can drift — false: every non-Mapping source is a `Card` with every field.
+- Real-data copy misses un-checkpointed WAL commits — low: the same documented caveat as the other real-data tests; a checkpoint would write beside the real DB.
+- Tests call tool helpers, not `server.py` wrappers — false: the wrappers pass the helper result through unchanged.
+- Only four of five skills edited — false: the companion skill never mentions card text.

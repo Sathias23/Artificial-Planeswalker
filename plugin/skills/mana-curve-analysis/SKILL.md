@@ -136,7 +136,8 @@ deck.
    which deck → capture its `deck_id`. Use `load_deck` when you need the actual card list (to spot ramp,
    MDFCs, X-spells, or to read colors for fix-it search). Track the `deck_id` yourself. A multi-faced
    card's `mana_cost` and `oracle_text` there hold every face's, joined with ` // ` in face order, so
-   a `Sorcery // Land` MDFC reads as its spell cost (a land face adds no cost) plus both faces' text.
+   a `Sorcery // Land` MDFC reads as its spell cost (a land face adds no cost) plus both faces' text;
+   a value repeated on two faces (a reversible card) is shown once.
 2. **Establish the format** (see *Format-aware interpretation*) — infer it; if ambiguous, **ask**; only
    fall back to `"standard"` as a last resort.
 3. **Analyze.** `analyze_mana_curve(deck_id)` → read **every** field: `distribution`,

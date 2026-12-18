@@ -6,13 +6,16 @@ mana cost and rules text joined across its real faces, and Bolt exactly as store
 
 Environment policy, as in ``test_copy_exceptions_real_data.py``: no or uninitialised central
 ``cards.db`` (fresh checkout, CI) skips the module. The real database is opened read-only and
-immutable through :func:`~tests.fixtures.real_data.read_only_url` and copied into ``tmp_path``
-with the SQLite backup API; the deck is written to the copy, never to the real file.
+immutable (the same URI :func:`~tests.fixtures.real_data.read_only_url` builds) and copied into
+``tmp_path`` with the SQLite backup API; the deck is written to the copy, never to the real file.
+Beside the join itself, known values of the real rows are pinned, so a mistake shared by the code
+and this module's own join still fails.
 """
 
 import sqlite3
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import quote
 
 import pytest
 from sqlalchemy import select
@@ -21,7 +24,7 @@ from src.data.database import create_engine, create_session_factory, is_database
 from src.data.models.card import CardModel
 from src.data.repositories.deck import DeckRepository
 from src.mcp_server.tools.deck_management import load_deck
-from tests.fixtures.real_data import REAL_DATABASE_FILE, read_only_url
+from tests.fixtures.real_data import REAL_DATABASE_FILE
 
 pytestmark = pytest.mark.integration
 
@@ -33,13 +36,28 @@ _MULTI_FACED: Final = (
     "Fire // Ice",
 )
 _SINGLE_FACED: Final = "Lightning Bolt"
+#: What two real rows are known to show, whatever the join: ``(name, cost, front, back)``, the
+#: last two being fragments of the front and back face's rules text.
+_KNOWN: Final = (
+    (
+        "Legion's Landing // Adanto, the First Fort",
+        "{W}",
+        "transform Legion's Landing",
+        "{T}: Add {W}.",
+    ),
+    (
+        "Bonecrusher Giant // Stomp",
+        "{2}{R} // {1}{R}",
+        "becomes the target of a spell",
+        "Stomp deals 2 damage to any target",
+    ),
+)
 
 
 def _copy_real_database(target: Path) -> None:
     """Copy the real ``cards.db`` into ``target`` through the backup API, opened immutable."""
-    source_uri = read_only_url(REAL_DATABASE_FILE).removeprefix("sqlite+aiosqlite:///")
-    source_uri = source_uri.removesuffix("&uri=true")
-    source = sqlite3.connect(source_uri, uri=True)
+    path = quote(REAL_DATABASE_FILE.as_posix(), safe="/:")
+    source = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
     destination = sqlite3.connect(target)
     try:
         source.backup(destination)
@@ -104,5 +122,12 @@ async def test_load_deck_shows_every_real_face(tmp_path: Path) -> None:
         assert expected[0] and expected[1], name
         assert shown[name] == expected, name
 
-    _, mana_cost, oracle_text, _ = stored[_SINGLE_FACED]
+    for name, cost, front, back in _KNOWN:
+        shown_cost, shown_text = shown[name]
+        assert shown_cost == cost, name
+        front_text, back_text = shown_text.split(" // ")
+        assert front in front_text and back in back_text, name
+
+    _, mana_cost, oracle_text, faces = stored[_SINGLE_FACED]
+    assert faces == []
     assert shown[_SINGLE_FACED] == (mana_cost, oracle_text)

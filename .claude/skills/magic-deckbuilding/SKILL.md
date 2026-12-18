@@ -235,7 +235,8 @@ live test the single best "both" card ranked **14th**. So:
 2. **Apply the logical-intersection filter yourself.** Read each candidate's `oracle_text` /
    `type_line` and keep only the cards that satisfy the **whole** intent; discard partial matches.
    A multi-faced card's (transform, MDFC, adventure, split) `mana_cost` and `oracle_text` hold
-   every face's, joined with ` // ` in face order; a face with no cost adds nothing to the cost.
+   every face's, joined with ` // ` in face order; a face with no cost adds nothing to the cost,
+   and a value repeated on two faces (a reversible card) is shown once.
    Use `lookup_card_by_name` if you need full detail to judge a borderline card.
 3. **Re-rank by fit, then present with reasons.** Don't echo the tool's order blindly — the tool's
    ordering reflects topical distance, your ordering reflects deck fit.

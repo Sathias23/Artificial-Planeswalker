@@ -7,10 +7,11 @@ costless and textless on every tool that returns summaries. These tests drive ea
 through its tool helper on one ``tmp_path`` database built by the production engine, with the
 vector index built by the deterministic fake embedder.
 
-The six cards carry the ``card_faces`` shapes read from the real database on 2026-12-18 (rules
-text verbatim; incidental keys such as artist ids trimmed): a transform card, a modal double-faced
-card, an adventure, a split card, a single-faced card and a reversible ``Card // Card`` row whose
-faces all lack a cost and text. Despite living under ``tests/integration/`` these run in the
+The seven cards carry the ``card_faces`` shapes read from the real database on 2026-12-18 and
+2026-12-19 (rules text verbatim; incidental keys such as artist ids trimmed): a transform card, a
+modal double-faced card, an adventure, a split card, a single-faced card, a reversible card whose
+two faces repeat one cost and one text, and an art-series ``Card // Card`` row whose faces all lack
+a cost and text. Despite living under ``tests/integration/`` these run in the
 ordinary ``-m "not integration"`` set: nothing here opens a socket or reads the real database.
 """
 
@@ -27,7 +28,13 @@ from src.data.models.card import CardModel
 from src.data.repositories.deck import DeckRepository
 from src.data.schemas.card import CardSummary
 from src.mcp_server.tools.card_search import search_cards
-from src.mcp_server.tools.deck_management import add_card_to_deck, load_deck
+from src.mcp_server.tools.deck_import import import_decklist
+from src.mcp_server.tools.deck_management import (
+    add_card_to_deck,
+    load_deck,
+    remove_card_from_deck,
+    set_card_quantity,
+)
 from src.mcp_server.tools.find_similar import find_similar_cards
 from src.mcp_server.tools.semantic_search import semantic_search_cards
 from src.search import ConnectionFactory, build_card_embeddings
@@ -57,6 +64,12 @@ _STOMP = "Damage can't be prevented this turn. Stomp deals 2 damage to any targe
 _FIRE = "Fire deals 2 damage divided as you choose among one or two targets."
 _ICE = "Tap target permanent.\nDraw a card."
 _BOLT = "Lightning Bolt deals 3 damage to any target."
+_BANKBUSTER = (
+    "This Vehicle enters with three charge counters on it.\n{2}, {T}, Remove a charge counter "
+    "from this Vehicle: Draw a card. Then if there are no charge counters on this Vehicle, create "
+    'a Treasure token and a 1/1 colorless Pilot creature token with "This token crews Vehicles '
+    'as though its power were 2 greater."\nCrew 3'
+)
 
 _IMAGES = {"normal": "https://cards.scryfall.io/normal/front/x.jpg"}
 
@@ -111,7 +124,7 @@ def _card(
 
 
 def _cards() -> list[CardModel]:
-    """The six layouts, top-level values as the importer stores them."""
+    """The seven layouts, top-level values as the importer stores them."""
     return [
         _card(
             "landing",
@@ -212,6 +225,36 @@ def _cards() -> list[CardModel]:
             colors=["R"],
             card_faces=None,
         ),
+        # A reversible card: both faces repeat one cost and one text. The importer keeps the
+        # top-level cost (Scryfall sends one) and leaves the text empty, as on the real row.
+        _card(
+            "bankbuster",
+            "Reckoner Bankbuster",
+            mana_cost="{2}",
+            cmc=2.0,
+            type_line="Artifact — Vehicle",
+            oracle_text="",
+            colors=[],
+            card_faces=[
+                _face(
+                    "Reckoner Bankbuster",
+                    "{2}",
+                    "Artifact — Vehicle",
+                    _BANKBUSTER,
+                    colors=[],
+                    image_uris=_IMAGES,
+                ),
+                _face(
+                    "Reckoner Bankbuster",
+                    "{2}",
+                    "Artifact — Vehicle",
+                    _BANKBUSTER,
+                    colors=[],
+                    image_uris=_IMAGES,
+                ),
+            ],
+        ),
+        # An art-series card (type ``Card // Card``): neither face has a cost or text.
         _card(
             "gearhulk",
             "Brightglass Gearhulk // Brightglass Gearhulk",
@@ -236,12 +279,18 @@ _EXPECTED: dict[str, tuple[str, str]] = {
     "giant": ("{2}{R} // {1}{R}", f"{_GIANT} // {_STOMP}"),
     "fire-ice": ("{1}{R} // {1}{U}", f"{_FIRE} // {_ICE}"),
     "bolt": ("{R}", _BOLT),
+    "bankbuster": ("{2}", _BANKBUSTER),
     "gearhulk": ("", ""),
 }
 
 _ALL = pytest.mark.parametrize("card_id", list(_EXPECTED))
-#: The cards whose name holds ``//`` (every one but Lightning Bolt).
-_SLASHED = pytest.mark.parametrize("card_id", [c for c in _EXPECTED if c != "bolt"])
+#: The cards whose name holds ``//`` (every one but Lightning Bolt and Reckoner Bankbuster).
+_SLASHED_IDS = [card.id for card in _cards() if "//" in card.name]
+_SLASHED = pytest.mark.parametrize("card_id", _SLASHED_IDS)
+#: The cards a partial ``//`` name matches: the art-series row is left out, since the resolver's
+#: partial step may skip ``Card // Card`` rows (backlog story 2), while its exact name still finds
+#: it (``test_find_similar_seed_resolved_by_name_shows_every_face``).
+_AMBIGUOUS = pytest.mark.parametrize("card_id", [c for c in _SLASHED_IDS if c != "gearhulk"])
 
 
 def _shown(summary: CardSummary) -> tuple[str, str]:
@@ -341,7 +390,7 @@ def test_find_similar_hits_show_every_face(conn: Any, card_id: str) -> None:
 
 @_ALL
 def test_semantic_search_hits_show_every_face(world: World, conn: Any, card_id: str) -> None:
-    # A query no card was indexed under: every one-hot card vector ties, so all six come back.
+    # A query no card was indexed under: every one-hot card vector ties, so all seven come back.
     result = semantic_search_cards(conn, world.embedder, "a card with two faces", limit=50)
 
     assert result.status == "ok"
@@ -349,13 +398,46 @@ def test_semantic_search_hits_show_every_face(world: World, conn: Any, card_id: 
     assert _shown(by_id[card_id]) == _EXPECTED[card_id]
 
 
-@_SLASHED
+@_AMBIGUOUS
 async def test_ambiguous_add_card_matches_show_every_face(world: World, card_id: str) -> None:
     async with world.session_factory() as session:
         result = await add_card_to_deck(session, deck_id=world.deck_id, name="//")
 
     assert result.status == "ambiguous"
     by_id = {match.id: match for match in result.matches}
+    assert _shown(by_id[card_id]) == _EXPECTED[card_id]
+
+
+@_AMBIGUOUS
+async def test_ambiguous_remove_card_matches_show_every_face(world: World, card_id: str) -> None:
+    async with world.session_factory() as session:
+        result = await remove_card_from_deck(session, deck_id=world.deck_id, name="//")
+
+    assert result.status == "ambiguous"
+    by_id = {match.id: match for match in result.matches}
+    assert _shown(by_id[card_id]) == _EXPECTED[card_id]
+
+
+@_AMBIGUOUS
+async def test_ambiguous_set_quantity_matches_show_every_face(world: World, card_id: str) -> None:
+    async with world.session_factory() as session:
+        result = await set_card_quantity(session, deck_id=world.deck_id, quantity=2, name="//")
+
+    assert result.status == "ambiguous"
+    by_id = {match.id: match for match in result.matches}
+    assert _shown(by_id[card_id]) == _EXPECTED[card_id]
+
+
+@_AMBIGUOUS
+async def test_ambiguous_import_line_matches_show_every_face(world: World, card_id: str) -> None:
+    async with world.session_factory() as session:
+        result = await import_decklist(
+            session, deck_id=world.deck_id, arena_export="Deck\n1 // (TST) 1"
+        )
+
+    (line,) = result.results
+    assert line.status == "ambiguous"
+    by_id = {match.id: match for match in line.matches}
     assert _shown(by_id[card_id]) == _EXPECTED[card_id]
 
 

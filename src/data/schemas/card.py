@@ -251,7 +251,9 @@ class CardSummary(BaseModel):
     carrying many cards stays small. A multi-faced card (transform, modal
     double-faced, adventure, split) shows every face's mana cost and rules text
     in face order, joined with " // "; a face with no cost or text is left out
-    of the join. Fetch the full card separately when per-face detail is needed.
+    of the join, and a value repeated on several faces (a reversible card's two
+    identical faces) is shown once. Fetch the full card separately when per-face
+    detail is needed.
 
     Attributes:
         Used by list-returning tools (e.g. ``search_cards``), where payload size
