@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-19
+
 ### Added
 
 - **A review sees every attack, who stayed home and every block.** `read_game_state` showed
@@ -778,7 +780,8 @@ Initial public release.
   action: `setup.py` imports the card database into the central directory
   automatically (the semantic index is built separately, see Added).
 
-[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.4
 [0.9.3]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.1
