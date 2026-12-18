@@ -3,7 +3,7 @@ title: 'Reviews can read an earlier game in the log'
 type: feature
 ticket: '12'
 created: '2026-12-18'
-status: in-review
+status: done
 baseline_revision: 'fe8c677536a0b67f6173440c1e9a4b33477af852'
 route: full
 route_source: auto
