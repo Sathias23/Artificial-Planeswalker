@@ -747,7 +747,7 @@ class TestCombatEvents:
 
         assert read(lines).recent_events == [
             "T9 Grizzly Bears (you) attacked opponent",
-            "T9 stayed home (you): Serra Angel, Grizzly Bears",
+            "T9 stayed home (you): Serra Angel; Grizzly Bears",
         ]
 
     def test_declaring_no_attack_says_so_and_names_what_could_have(self, read, opening):
@@ -759,7 +759,7 @@ class TestCombatEvents:
         ]
 
         assert read(lines).recent_events == [
-            "T9 no creature attacked (you); could attack: Grizzly Bears, Serra Angel"
+            "T9 no creature attacked (you); could attack: Grizzly Bears; Serra Angel"
         ]
 
     def test_all_attack_names_every_attacker_and_leaves_no_one_home(self, read, opening):
@@ -787,7 +787,7 @@ class TestCombatEvents:
         assert read(lines).recent_events == [
             "T10 Serra Angel (opponent) attacked you",
             "T10 Grizzly Bears (you) blocked Serra Angel",
-            "T10 could block (you): Grizzly Bears, Serra Angel",
+            "T10 could block (you): Grizzly Bears; Serra Angel",
         ]
 
     def test_declaring_no_block_says_so_and_names_what_could_have(self, read, opening):
@@ -799,7 +799,7 @@ class TestCombatEvents:
 
         assert read(lines).recent_events == [
             "T10 Serra Angel (opponent) attacked you",
-            "T10 no creature blocked (you); could block: Grizzly Bears, Serra Angel",
+            "T10 no creature blocked (you); could block: Grizzly Bears; Serra Angel",
         ]
 
     def test_a_block_request_sent_again_lists_each_block_once(self, read, opening):
@@ -821,16 +821,111 @@ class TestCombatEvents:
         assert read(lines).recent_events == [
             "T10 Serra Angel (opponent) attacked you",
             "T10 Grizzly Bears (you) blocked Serra Angel",
-            "T10 could block (you): Grizzly Bears, Serra Angel",
+            "T10 could block (you): Grizzly Bears; Serra Angel",
         ]
 
     @pytest.mark.parametrize(
-        "card_number",
-        [{}, {"grpId": a.ANGEL}],
-        ids=["no card number", "card number sent"],
+        "update",
+        ["GameStateUpdate_Undo", "GameStateUpdate_SendAndRecord"],
+        ids=["undo", "reconnect"],
     )
-    def test_the_opponents_face_down_attacker_stays_unnamed(self, read, opening, card_number):
-        face_down = {
+    def test_a_full_board_sent_mid_combat_lists_each_attack_and_block_once(
+        self, read, opening, update
+    ):
+        # Arena sends the whole board again, with the attack and the block still standing.
+        board = opening_state(
+            game_state_id=6,
+            update=update,
+            prevGameStateId=5,
+            turnInfo=self._combat(10, 1, "DeclareBlock"),
+        )
+        standing = {213: self._blocking(213, 310), 310: self._attacking(310, 2)}
+        state = board["gameStateMessage"]
+        state["gameObjects"] = [standing.get(o["instanceId"], o) for o in state["gameObjects"]]
+        lines = [
+            *opening,
+            *self._opponent_attacks_with_the_angel(),
+            self._state(5, self._blocking(213, 310)),
+            a.gre_line(board),
+        ]
+
+        assert read(lines).recent_events == [
+            "T10 Serra Angel (opponent) attacked you",
+            "T10 Grizzly Bears (you) blocked Serra Angel",
+            "T10 could block (you): Grizzly Bears; Serra Angel",
+        ]
+
+    def test_a_creature_attacking_again_in_a_later_combat_is_listed_each_time(self, read, opening):
+        lines = [
+            *opening,
+            self._board(9, active=2),
+            self._state(3, self._attacking(213, 1)),
+            # Combat ends: the creature is sent again, out of combat.
+            self._state(4, self._creature(213), turn_info=a.turn(9, active=2, phase="Main2")),
+            self._state(5, turn_info=self._combat(11, 2, "DeclareAttack")),
+            self._state(6, self._attacking(213, 1)),
+        ]
+
+        assert read(lines).recent_events == [
+            "T9 Grizzly Bears (you) attacked opponent",
+            "T11 Grizzly Bears (you) attacked opponent",
+        ]
+
+    @pytest.mark.parametrize(
+        ("hidden", "blocker"),
+        [({}, "Serra Angel"), ({"isFacedown": True}, "a face-down creature")],
+        ids=["face up", "face down with card number"],
+    )
+    def test_the_opponents_block_names_the_blocker_and_your_attacker(
+        self, read, opening, hidden, blocker
+    ):
+        lines = [
+            *opening,
+            self._board(9, active=2),
+            self._state(3, self._attacking(213, 1)),
+            self._state(
+                4,
+                {**self._blocking(310, 213), **hidden},
+                turn_info=self._combat(9, 2, "DeclareBlock"),
+            ),
+        ]
+
+        assert read(lines).recent_events == [
+            "T9 Grizzly Bears (you) attacked opponent",
+            f"T9 {blocker} (opponent) blocked Grizzly Bears",
+        ]
+
+    def test_one_blocker_on_several_attackers_names_each_attacker(self, read, opening):
+        lines = [
+            *opening,
+            self._board(10, active=1),
+            self._state(3, self._attacking(310, 2), self._attacking(self._THEIR_BEAR, 2)),
+            self._state(4, turn_info=self._combat(10, 1, "DeclareBlock")),
+            self._offer_blockers(4, 213),
+            self._state(5, self._blocking(213, 310, self._THEIR_BEAR)),
+        ]
+
+        assert read(lines).recent_events == [
+            "T10 Serra Angel (opponent) attacked you",
+            "T10 Grizzly Bears (opponent) attacked you",
+            "T10 Grizzly Bears (you) blocked Serra Angel; Grizzly Bears",
+            "T10 could block (you): Grizzly Bears",
+        ]
+
+    def test_an_attack_on_a_battle_names_the_battle(self, read, opening):
+        battle = a.card(331, a.BATTLE, a.BATTLEFIELD, 1)
+        lines = [
+            *opening,
+            self._board(9, active=2),
+            self._state(3, battle),
+            self._state(4, self._attacking(213, 331)),
+        ]
+
+        assert read(lines).recent_events == ["T9 Grizzly Bears (you) attacked Invasion of Testing"]
+
+    def _face_down(self, card_number: dict) -> dict:
+        """The opponent's face-down creature (312), attacking you."""
+        return {
             "instanceId": 312,
             "type": "GameObjectType_Card",
             "zoneId": a.BATTLEFIELD,
@@ -841,9 +936,60 @@ class TestCombatEvents:
             "attackInfo": {"targetId": 2},
             **card_number,
         }
-        lines = [*opening, self._board(10, active=1), self._state(3, face_down)]
+
+    @pytest.mark.parametrize(
+        "card_number",
+        [{}, {"grpId": a.ANGEL}],
+        ids=["no card number", "card number sent"],
+    )
+    def test_the_opponents_face_down_attacker_stays_unnamed(self, read, opening, card_number):
+        lines = [*opening, self._board(10, active=1), self._state(3, self._face_down(card_number))]
 
         assert read(lines).recent_events == ["T10 a face-down creature (opponent) attacked you"]
+
+    @pytest.mark.parametrize(
+        "card_number",
+        [{}, {"grpId": a.ANGEL}],
+        ids=["no card number", "card number sent"],
+    )
+    def test_your_block_of_a_face_down_attacker_leaves_it_unnamed(self, read, opening, card_number):
+        lines = [
+            *opening,
+            self._board(10, active=1),
+            self._state(3, self._face_down(card_number)),
+            self._state(4, turn_info=self._combat(10, 1, "DeclareBlock")),
+            self._offer_blockers(4, 213),
+            self._state(5, self._blocking(213, 312)),
+        ]
+
+        assert read(lines).recent_events == [
+            "T10 a face-down creature (opponent) attacked you",
+            "T10 Grizzly Bears (you) blocked a face-down creature",
+            "T10 could block (you): Grizzly Bears",
+        ]
+
+    def test_a_block_of_an_unknown_shape_costs_only_its_own_line(self, read, opening):
+        def block(attacker_ids: object) -> list[str]:
+            blocker = self._creature(
+                213, blockState="BlockState_Blocking", blockInfo={"attackerIds": attacker_ids}
+            )
+            return [
+                *opening,
+                *self._opponent_attacks_with_the_angel(),
+                self._state(5, blocker),
+                self._state(6, turn_info=self._combat(10, 1, "CombatDamage")),
+            ]
+
+        # The misshapen blocker still blocked, so the offer is not read as declined.
+        assert read(block("310")).recent_events == [
+            "T10 Serra Angel (opponent) attacked you",
+            "T10 could block (you): Grizzly Bears; Serra Angel",
+        ]
+        assert read(block([310])).recent_events == [
+            "T10 Serra Angel (opponent) attacked you",
+            "T10 Grizzly Bears (you) blocked Serra Angel",
+            "T10 could block (you): Grizzly Bears; Serra Angel",
+        ]
 
     def test_an_attack_of_an_unknown_shape_costs_only_its_own_line(self, read, opening):
         def attack(bears_target: object) -> list[str]:
@@ -891,16 +1037,25 @@ class TestCombatEvents:
     def test_a_declare_attackers_request_of_an_unknown_shape_costs_only_the_stay_home_line(
         self, read, opening, body
     ):
-        lines = [
-            *opening,
-            self._board(9, active=2),
-            a.gre_line(a.request("DeclareAttackersReq", 2, 2, declareAttackersReq=body)),
-            self._state(3, self._attacking(213, 1)),
-            self._state(4, turn_info=a.turn(9, active=2, phase="Main2")),
+        def attack(request_body: object) -> list[str]:
+            request = a.request("DeclareAttackersReq", 2, 2, declareAttackersReq=request_body)
+            return [
+                *opening,
+                self._board(9, active=2),
+                a.gre_line(request),
+                self._state(3, self._attacking(213, 1)),
+                self._state(4, turn_info=a.turn(9, active=2, phase="Main2")),
+            ]
+
+        offered = [{"attackerInstanceId": i} for i in (213, self._YOUR_ANGEL)]
+        well_formed = read(attack({"attackers": offered}))
+        result = read(attack(body))
+
+        # The well-formed request shows the line a misshapen one costs.
+        assert well_formed.recent_events == [
+            "T9 Grizzly Bears (you) attacked opponent",
+            "T9 stayed home (you): Serra Angel",
         ]
-
-        result = read(lines)
-
         assert result.recent_events == ["T9 Grizzly Bears (you) attacked opponent"]
         assert result.status == "ok"
         assert result.you.life == 20

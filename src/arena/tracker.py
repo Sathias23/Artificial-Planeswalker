@@ -176,7 +176,7 @@ def _room_match_id(room: dict[str, Any]) -> str | None:
     return None
 
 
-def _turns(game_object: dict[str, Any], before: dict[str, Any], key: str, value: str) -> bool:
+def _becomes(game_object: dict[str, Any], before: dict[str, Any], key: str, value: str) -> bool:
     """Whether ``game_object`` has ``key`` at ``value`` and the object it replaces did not."""
     return game_object.get(key) == value and before.get(key) != value
 
@@ -375,9 +375,9 @@ class GameTracker:
             if isinstance(instance_id, int):
                 before = replaced.get(instance_id) or {}
                 self.objects[instance_id] = game_object
-                if _turns(game_object, before, "attackState", _ATTACKING):
+                if _becomes(game_object, before, "attackState", _ATTACKING):
                     attacks.append(instance_id)
-                if _turns(game_object, before, "blockState", _BLOCKING):
+                if _becomes(game_object, before, "blockState", _BLOCKING):
                     blocks.append(instance_id)
         for annotation in _dicts(state.get("persistentAnnotations")):
             if isinstance(annotation.get("id"), int):

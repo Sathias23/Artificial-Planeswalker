@@ -644,8 +644,11 @@ class SnapshotBuilder:
         return self._describe_combat(event, prefix, who or "a player", card or _FACE_DOWN)
 
     def _describe_combat(self, event: GameEvent, prefix: str, who: str, card: str) -> str | None:
-        """Word an attack, a block, or what was offered and not used."""
-        creatures = ", ".join(self._grp_name(grp_id) or _FACE_DOWN for grp_id in event.grp_ids)
+        """Word an attack, a block, or what was offered and not used.
+
+        Creatures are separated with ``; ``, not commas: a card name may hold a comma.
+        """
+        creatures = "; ".join(self._grp_name(grp_id) or _FACE_DOWN for grp_id in event.grp_ids)
         if event.kind == "attack":
             target = (
                 self._seat(event.target_seat)

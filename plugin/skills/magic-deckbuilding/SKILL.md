@@ -369,10 +369,11 @@ server (id `arena-game-state`) with that one read-only tool.
   with `recent_events` raised by N (500 at most).
 - `recent_events` carries combat for both players: `X (you) attacked opponent` (or `you`, or a
   planeswalker or battle by name) and `X (you) blocked Y`. For the user's own declarations it also
-  says what Arena offered and went unused: `stayed home (you): ...`, `no creature attacked (you);
-  could attack: ...`, `could block (you): ...` (every creature that could have blocked) and
-  `no creature blocked (you); could block: ...`. Judge attacks and blocks from these lines; the
-  opponent's face-down creature reads as `a face-down creature`.
+  says what Arena offered: `stayed home (you): ...` (offered attackers that did not attack),
+  `no creature attacked (you); could attack: ...`, `could block (you): ...` (every creature
+  offered, the blockers included) and `no creature blocked (you); could block: ...`. Creatures in
+  a list are separated with `; `, since a card name may hold a comma. Judge attacks and blocks
+  from these lines; the opponent's face-down creature reads as `a face-down creature`.
 - Fields with nothing to report are omitted, so no `flags` on a permanent means untapped and out
   of combat; identical cards are merged with a `count`.
 - A target, `attached_to`, `blocking` entry or option written `Name #N` means the card whose own

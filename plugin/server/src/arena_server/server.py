@@ -52,9 +52,10 @@ def build_server(log_path: Path | None = None, card_database: Path | None = None
         it attacked ("you", "opponent", or a planeswalker or battle by name), each block with the
         attacker it blocked, and for the user's own declarations the creatures Arena offered and
         what became of them: "stayed home (you): ..." for offered attackers that did not attack,
-        "no creature attacked (you); could attack: ...", "could block (you): ..." after a block,
-        and "no creature blocked (you); could block: ...". The opponent's face-down creature
-        reads as "a face-down creature".
+        "no creature attacked (you); could attack: ...", "could block (you): ..." after a block
+        (every creature offered, the blockers included), and "no creature blocked (you); could
+        block: ...". Creatures in these lists are separated with "; ", since a card name may
+        hold a comma. The opponent's face-down creature reads as "a face-down creature".
 
         By default it reads the latest game in Arena's log, so call it again for a fresh state
         each time the user asks; nothing is remembered between calls. A finished game is still
