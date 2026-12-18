@@ -776,3 +776,200 @@ async def test_import_decklist_updates_deck_identity_and_timestamp(seeded_card_d
     assert loaded.deck.color_identity == ["U", "R"]  # WUBRG order, not import order
     assert loaded.deck.updated_at >= loaded.deck.created_at
     assert loaded.deck.updated_at >= before.deck.updated_at
+
+
+# --- Backlog story 2: plain ``QUANTITY Card Name`` lines and art-card twins -------------------
+
+_EXPECTED_FORMAT = (
+    "expected 'QUANTITY Card Name' or 'QUANTITY Card Name (SET) COLLECTOR' under a "
+    "Commander, Deck, Companion, or Sideboard section."
+)
+
+
+async def test_import_decklist_plain_lines_import_like_qualified_ones(seeded_card_db) -> None:
+    """R1: plain lines land in the right section and board, with no set or collector."""
+    deck_id = await _create_saved_deck(seeded_card_db)
+    arena_export = (
+        "Commander\n1 Counterspell\n\nDeck\n4 Lightning Bolt\n\nSideboard\n2 Thunderbolt\n"
+    )
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(session, deck_id=deck_id, arena_export=arena_export)
+        loaded = await load_deck(session, deck_id=deck_id)
+
+    assert result.status == "ok"
+    assert (result.total_lines, result.imported_lines, result.imported_copies) == (3, 3, 7)
+    assert [line.status for line in result.results] == ["ok", "ok", "ok"]
+    assert [line.section for line in result.results] == ["commander", "deck", "sideboard"]
+    assert [line.sideboard for line in result.results] == [False, False, True]
+    assert [line.commander for line in result.results] == [True, False, False]
+    assert [(line.set_code, line.collector_number) for line in result.results] == [
+        (None, None),
+        (None, None),
+        (None, None),
+    ]
+    assert [line.name for line in result.results] == [
+        "Counterspell",
+        "Lightning Bolt",
+        "Thunderbolt",
+    ]
+    assert loaded.deck is not None
+    cards = {
+        (entry.card.name, entry.sideboard): (entry.quantity, entry.commander)
+        for entry in loaded.deck.cards
+    }
+    assert cards == {
+        ("Counterspell", False): (1, True),
+        ("Lightning Bolt", False): (4, False),
+        ("Thunderbolt", True): (2, False),
+    }
+
+
+async def test_import_decklist_mixed_plain_and_qualified_lines_sum_one_card(
+    seeded_card_db,
+) -> None:
+    """R2: plain and qualified lines import together; one card named both ways sums."""
+    deck_id = await _create_saved_deck(seeded_card_db)
+    arena_export = (
+        "Deck\n2 Lightning Bolt\n4 Counterspell (DMR) 50\n1 Lightning Bolt (M11) 149\n"
+        "\nSideboard\n2 Thunderbolt\n"
+    )
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(session, deck_id=deck_id, arena_export=arena_export)
+        loaded = await load_deck(session, deck_id=deck_id)
+
+    assert result.status == "ok"
+    assert [line.status for line in result.results] == ["ok", "ok", "ok", "ok"]
+    assert [(line.set_code, line.collector_number) for line in result.results] == [
+        (None, None),
+        ("DMR", "50"),
+        ("M11", "149"),
+        (None, None),
+    ]
+    assert result.results[0].message == (
+        "Line 2: Added 2 copies of 'Lightning Bolt' to the mainboard "
+        "(3 copies in all from lines 2, 4)."
+    )
+    assert (result.imported_lines, result.imported_copies) == (4, 9)
+    assert loaded.deck is not None
+    cards = {(entry.card.name, entry.sideboard): entry.quantity for entry in loaded.deck.cards}
+    assert cards == {
+        ("Lightning Bolt", False): 3,
+        ("Counterspell", False): 4,
+        ("Thunderbolt", True): 2,
+    }
+
+
+async def test_import_decklist_unknown_plain_name_is_not_found_and_the_rest_import(
+    seeded_card_db,
+) -> None:
+    """R3: an unknown plain name is ``not_found`` on its own line; the others import."""
+    deck_id = await _create_saved_deck(seeded_card_db)
+    arena_export = "Deck\n4 Lightning Bolt\n1 No Such Card\n2 Counterspell\n"
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(session, deck_id=deck_id, arena_export=arena_export)
+        loaded = await load_deck(session, deck_id=deck_id)
+
+    assert result.status == "partial"
+    assert [line.status for line in result.results] == ["ok", "not_found", "ok"]
+    assert result.results[1].name == "No Such Card"
+    assert result.results[1].message == "Line 3: No card found for name 'No Such Card'."
+    assert (result.imported_lines, result.imported_copies) == (2, 6)
+    assert loaded.deck is not None
+    assert {entry.card.name for entry in loaded.deck.cards} == {"Lightning Bolt", "Counterspell"}
+
+
+@pytest.mark.parametrize(
+    "half_qualified",
+    ["1 Lightning Bolt (M11)", "1 Lightning Bolt (M11) 149 *F*"],
+    ids=["set-without-collector", "trailing-extra"],
+)
+async def test_import_decklist_half_qualified_line_is_invalid_not_a_name(
+    seeded_card_db, half_qualified: str
+) -> None:
+    """R5: a set-code-shaped ``(TOKEN)`` outside the full qualified shape is ``invalid``."""
+    deck_id = await _create_saved_deck(seeded_card_db)
+    arena_export = f"Deck\n{half_qualified}\n2 Counterspell\n"
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(session, deck_id=deck_id, arena_export=arena_export)
+        loaded = await load_deck(session, deck_id=deck_id)
+
+    assert result.status == "partial"
+    assert [line.status for line in result.results] == ["invalid", "ok"]
+    invalid = result.results[0]
+    assert invalid.message == f"Line 2: {_EXPECTED_FORMAT}"
+    assert (invalid.name, invalid.card_id, invalid.matches) == (None, None, [])
+    assert loaded.deck is not None
+    assert [(entry.card.name, entry.quantity) for entry in loaded.deck.cards] == [
+        ("Counterspell", 2)
+    ]
+
+
+async def test_import_decklist_malformed_line_message_names_both_shapes(seeded_card_db) -> None:
+    """The expected-format message offers the plain and the qualified line shape."""
+    deck_id = await _create_saved_deck(seeded_card_db)
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(
+            session, deck_id=deck_id, arena_export="Deck\n1 Counterspell\nthis line is malformed"
+        )
+
+    assert [line.status for line in result.results] == ["ok", "invalid"]
+    assert result.results[1].message == f"Line 3: {_EXPECTED_FORMAT}"
+
+
+def _pathway(card_id: str, name: str, *, oracle_id: str, type_line: str) -> CardModel:
+    return CardModel(
+        id=card_id,
+        name=name,
+        printed_name=None,
+        oracle_id=oracle_id,
+        mana_cost="",
+        cmc=0.0,
+        type_line=type_line,
+        oracle_text="",
+        rarity="rare",
+        set_code="ZNR",
+        set_name="Zendikar Rising",
+        collector_number="260",
+        colors=[],
+        color_identity=["U", "B"],
+        legalities={"modern": "legal"},
+    )
+
+
+async def test_import_decklist_art_card_twin_never_makes_a_name_ambiguous(
+    seeded_card_db,
+) -> None:
+    """R6: an art-series ``Card // Card`` row sharing the name does not compete, plain or
+    qualified."""
+    async with seeded_card_db() as session:
+        session.add_all(
+            [
+                _pathway(
+                    "card-clearwater-art",
+                    "Clearwater Pathway // Clearwater Pathway",
+                    oracle_id="oracle-clearwater-art",
+                    type_line="Card // Card",
+                ),
+                _pathway(
+                    "card-clearwater",
+                    "Clearwater Pathway // Murkwater Pathway",
+                    oracle_id="oracle-clearwater",
+                    type_line="Land // Land",
+                ),
+            ]
+        )
+        await session.commit()
+    deck_id = await _create_saved_deck(seeded_card_db)
+    arena_export = "Deck\n1 Clearwater Pathway\n\nSideboard\n1 Clearwater Pathway (ZNR) 260\n"
+
+    async with seeded_card_db() as session:
+        result = await import_decklist(session, deck_id=deck_id, arena_export=arena_export)
+
+    assert result.status == "ok"
+    assert [line.status for line in result.results] == ["ok", "ok"]
+    assert [line.card_id for line in result.results] == ["card-clearwater", "card-clearwater"]

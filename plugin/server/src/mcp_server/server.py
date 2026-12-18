@@ -593,7 +593,10 @@ def build_server(
         """Bulk-add an MTG Arena export to an existing saved deck.
 
         Accepts Arena's ``Commander`` / ``Deck`` / ``Sideboard`` / ``Companion``
-        sections with card lines shaped like ``1 Card Name (SET) 123``; the
+        sections with card lines shaped like ``1 Card Name (SET) 123`` or plain
+        ``1 Card Name`` (a plain line reports ``set_code`` and ``collector_number``
+        as null). A line with a set code but no collector number, such as
+        ``1 Card Name (SET)``, is ``invalid``, never read as a name. The
         optional ``About`` / ``Name`` metadata block is skipped. Commander
         entries become mainboard cards **flagged as commanders**; Deck entries
         become unflagged mainboard cards; Sideboard and Companion entries

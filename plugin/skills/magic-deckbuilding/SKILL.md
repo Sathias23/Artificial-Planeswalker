@@ -55,10 +55,12 @@ You need either a saved `deck_id` or a pasted decklist.
   `detect_synergies`, and `validate_deck` operate on a **saved `deck_id`**, so to use them on a
   pasted list you must first get consent to save it; otherwise reason from the list yourself and
   use the search tools for candidates.
-- **Persisting can partially fail, line by line.** An MTG Arena export (`4 Card Name (SET) 123`
-  lines under `Commander` / `Deck` / `Sideboard` / `Companion`) saves in one call with
-  `mcp__artificial-planeswalker__import_decklist` (`deck_id` of a deck from `create_deck`,
-  `arena_export`). Each line answers `ok`, `ambiguous` (see its `matches`), `not_found`, `invalid`
+- **Persisting can partially fail, line by line.** A decklist of `4 Card Name (SET) 123` or plain
+  `4 Card Name` lines (mixed freely) under `Commander` / `Deck` / `Sideboard` / `Companion` saves in
+  one call with `mcp__artificial-planeswalker__import_decklist` (`deck_id` of a deck from
+  `create_deck`, `arena_export`); add a `Deck` header above a bare list. A set code without a
+  collector number (`4 Card Name (SET)`) is `invalid` — drop the set code or add the number. Each
+  line answers `ok`, `ambiguous` (see its `matches`), `not_found`, `invalid`
   (malformed, or a quantity outside 1 to 250), `exists` (the card was already in that board of the
   deck — its quantity is unchanged; use `set_card_quantity`) or `error`. Lines naming the same card
   for the same board (two printings of a basic land) are summed into one row; a Deck and a Sideboard
