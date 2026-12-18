@@ -280,8 +280,9 @@ def build_server(
         """Search Magic: The Gathering cards by relational filters.
 
         All supplied filters combine with AND logic. Results are bounded to one
-        page of lightweight summaries — use ``lookup_card_by_name`` for full
-        detail on a chosen card. The tool is stateless: pass ``format``/``games``
+        page of lightweight summaries (a multi-faced card shows every face's mana
+        cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for
+        full detail on a chosen card. The tool is stateless: pass ``format``/``games``
         and ``page`` on every call (nothing is remembered between calls).
 
         Args:
@@ -406,8 +407,9 @@ def build_server(
         """Load a deck and its cards by id.
 
         Cards are returned as lightweight summaries (quantity, sideboard flag, and
-        a card summary) — use ``lookup_card_by_name`` for full card detail. Get the
-        ``deck_id`` from ``create_deck`` or ``list_decks``.
+        a card summary; a multi-faced card shows every face's mana cost and rules
+        text, joined with " // ") — use ``lookup_card_by_name`` for full card
+        detail. Get the ``deck_id`` from ``create_deck`` or ``list_decks``.
 
         Args:
             deck_id: The deck id to load.
@@ -497,7 +499,8 @@ def build_server(
         exactly (name or printed name, any case), then as a substring; one that
         matches multiple cards returns ``status="ambiguous"`` with up to 10 candidate
         ``matches`` in name order (the message says "more than 10" when more
-        matched) — re-call with a specific ``card_id``. Stateless: pass
+        matched; a multi-faced match shows every face's mana cost and rules text,
+        joined with " // ") — re-call with a specific ``card_id``. Stateless: pass
         ``deck_id`` every call.
 
         Args:
@@ -552,7 +555,8 @@ def build_server(
         checking (use ``validate_deck``). Identify the card by ``card_id`` OR
         ``name`` (exactly one); a ``name`` matching multiple cards returns
         ``status="ambiguous"`` with up to 10 candidate ``matches`` in name order (the
-        message says "more than 10" when more matched). Stateless: pass
+        message says "more than 10" when more matched; a multi-faced match shows
+        every face's mana cost and rules text, joined with " // "). Stateless: pass
         ``deck_id`` every call.
 
         Args:
@@ -608,8 +612,9 @@ def build_server(
         The import is additive: it never clears the deck or silently merges an
         existing quantity. Each nonblank card line gets an ordered result such as
         ``ok``, ``ambiguous`` (up to 10 candidate ``matches`` in name order; the
-        message says "more than 10" when more matched), ``not_found``, ``invalid``
-        (malformed, or a quantity outside 1 to 250), or ``exists`` (the card was
+        message says "more than 10" when more matched; a multi-faced match shows
+        every face's mana cost and rules text, joined with " // "), ``not_found``,
+        ``invalid`` (malformed, or a quantity outside 1 to 250), or ``exists`` (the card was
         already in that board of the deck; its quantity is left unchanged — use
         ``set_card_quantity``). Set codes do not pick a printing, so lines naming
         the same card for the same board (two Arena printings of a basic land, or
@@ -657,7 +662,8 @@ def build_server(
 
         A ``name`` matching multiple cards returns ``status="ambiguous"`` with up to
         10 candidate ``matches`` in name order (the message says "more than 10" when
-        more matched);
+        more matched; a multi-faced match shows every face's mana cost and rules
+        text, joined with " // ");
         removing a card not present in that location returns
         ``status="not_in_deck"``. Stateless: pass ``deck_id`` every call.
 
@@ -1250,7 +1256,8 @@ def build_server(
         results run short; a filter with fewer matches than that can return fewer than ``limit``,
         and the ``message`` then says so (``search_cards`` filters the whole database). Results
         are ranked nearest-first, de-duplicated to one entry per card, and returned as lightweight
-        summaries (each with a ``distance`` relevance signal) — use ``lookup_card_by_name`` for full
+        summaries (each with a ``distance`` relevance signal; a multi-faced card shows every face's
+        mana cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for full
         detail. Prefer this over ``search_cards`` when the intent is conceptual ("aggressive red
         one-drops", "graveyard recursion") rather than exact keyword/type filters. Stateless: pass
         ``format``/``games`` and every filter on each call (nothing is remembered between calls).
@@ -1324,7 +1331,8 @@ def build_server(
         results run short; a filter with fewer matches than that can return fewer than ``limit``,
         and the ``message`` then says so (``search_cards`` filters the whole database). Results
         are ranked nearest-first, de-duplicated to one entry per card, and returned as lightweight
-        summaries (each with a ``distance`` relevance signal) — use ``lookup_card_by_name`` for full
+        summaries (each with a ``distance`` relevance signal; a multi-faced card shows every face's
+        mana cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for full
         detail. Prefer this over ``semantic_search_cards`` when you have a specific card in hand
         rather than a natural-language description. Stateless: pass ``format``/``games`` and every
         filter on each call (nothing is remembered between calls).

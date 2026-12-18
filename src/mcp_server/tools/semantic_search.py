@@ -266,16 +266,19 @@ def semantic_search_cards(
 
     cards = [
         SemanticCardHit(
-            card=CardSummary(
-                id=hit.card_id,
-                name=hit.name,
-                mana_cost=hit.mana_cost or "",
-                cmc=hit.cmc,
-                type_line=hit.type_line,
-                oracle_text=hit.oracle_text or "",
-                colors=hit.colors,
-                rarity=hit.rarity,
-                set_code=hit.set_code,
+            card=CardSummary.model_validate(
+                {
+                    "id": hit.card_id,
+                    "name": hit.name,
+                    "mana_cost": hit.mana_cost or "",
+                    "cmc": hit.cmc,
+                    "type_line": hit.type_line,
+                    "oracle_text": hit.oracle_text or "",
+                    "colors": hit.colors,
+                    "rarity": hit.rarity,
+                    "set_code": hit.set_code,
+                    "card_faces": hit.card_faces,
+                }
             ),
             distance=hit.distance,
         )

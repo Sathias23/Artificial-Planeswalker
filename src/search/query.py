@@ -33,7 +33,7 @@ import logging
 import math
 import sqlite3
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import numpy as np
@@ -84,6 +84,9 @@ class CardHit:
         colors: Decoded colour letters (a subset of W/U/B/R/G; ``[]`` if none/NULL).
         rarity: Card rarity.
         set_code: The set code of this printing.
+        card_faces: The decoded ``cards.card_faces`` face objects (``[]`` for a single-faced
+            card, whose column holds JSON ``null``), so the tool layer can show a multi-faced
+            card's per-face mana cost and rules text, which the top-level columns leave empty.
 
     Example:
         >>> hit = CardHit(
@@ -106,6 +109,7 @@ class CardHit:
     colors: list[str]
     rarity: str
     set_code: str
+    card_faces: list[dict[str, Any]] = field(default_factory=list)
 
 
 class HybridHits(list[CardHit]):
@@ -142,6 +146,24 @@ def _coerce_json_list(raw: str | None) -> list[str]:
     if not raw:
         return []
     value: list[str] | None = json.loads(raw)
+    return value if value is not None else []
+
+
+def decode_card_faces(raw: str | None) -> list[dict[str, Any]]:
+    """Decode the nullable ``cards.card_faces`` JSON-text column into a list of face dicts.
+
+    A single-faced card stores JSON ``null`` (and a hand-built test table may store SQL
+    ``NULL``), so ``None`` / empty / a JSON ``null`` all coerce to ``[]``.
+
+    Args:
+        raw: The raw column value (JSON text, or ``None``).
+
+    Returns:
+        The decoded face objects, in face order (``[]`` for absent/null).
+    """
+    if not raw:
+        return []
+    value: list[dict[str, Any]] | None = json.loads(raw)
     return value if value is not None else []
 
 
@@ -395,7 +417,7 @@ def hybrid_search(
         f"SELECT knn.{CARD_ID_COL}, knn.distance,\n"
         f"       c.oracle_id, c.name, c.mana_cost, c.cmc, c.type_line, c.oracle_text,\n"
         f"       c.colors, c.rarity, c.set_code,\n"
-        f"       {passes} AS passes, c.id IS NULL AS orphan\n"
+        f"       {passes} AS passes, c.id IS NULL AS orphan, c.card_faces\n"
         f"FROM knn LEFT JOIN cards c ON c.id = knn.{CARD_ID_COL}\n"
         f"ORDER BY knn.distance"
     )
@@ -429,7 +451,7 @@ def _dedup_hits(rows: list[Any], *, limit: int, exclude_oracle_id: str | None) -
     keep it, drop later duplicates, and stop once ``limit`` unique hits are in.
 
     Args:
-        rows: :func:`hybrid_search`'s result rows (``passes`` at index 11).
+        rows: :func:`hybrid_search`'s result rows (``passes`` at index 11, ``card_faces`` at 13).
         limit: Maximum number of hits to keep.
         exclude_oracle_id: An oracle whose every printing is skipped before it takes a slot.
 
@@ -461,6 +483,7 @@ def _dedup_hits(rows: list[Any], *, limit: int, exclude_oracle_id: str | None) -
                 colors=_coerce_json_list(row[8]),
                 rarity=row[9],
                 set_code=row[10],
+                card_faces=decode_card_faces(row[13]),
             )
         )
         if len(hits) >= limit:
