@@ -681,8 +681,10 @@ class SnapshotBuilder:
         """Return this game's result from a completed match room, or ``None``.
 
         The room is used only when it names this game's match: a wrong "finished" would end a live
-        game, so a room whose match is another, or is not known, is not used. The last game-scope
-        result is the latest game's, since a room completes only after the match's last game.
+        game, so a room whose match is another, or is not known, is not used. The room lists one
+        game-scope result per game of the match, so this game's is the one at its game number; the
+        last stands in when the number is missing or out of range, and is the latest game's anyway,
+        since a room completes only after the match's last game.
         """
         room = self._tracker.room
         if room.get("stateType") != _MATCH_COMPLETED:
@@ -700,7 +702,12 @@ class SnapshotBuilder:
         if not match_id or not room_ids or any(room_id != match_id for room_id in room_ids):
             return None
         game_results = _game_scope(final.get("resultList"))
-        return game_results[-1] if game_results else None
+        if not game_results:
+            return None
+        number = self._tracker.game_info.get("gameNumber")
+        if isinstance(number, int) and 1 <= number <= len(game_results):
+            return game_results[number - 1]
+        return game_results[-1]
 
     def _event_name(self) -> str | None:
         room = self._tracker.room

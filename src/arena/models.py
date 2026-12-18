@@ -13,7 +13,9 @@ from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_seri
 
 from src import __version__
 
-GameStateStatus = Literal["ok", "no_game", "detailed_logs_disabled", "log_not_found", "error"]
+GameStateStatus = Literal[
+    "ok", "no_game", "game_not_in_log", "detailed_logs_disabled", "log_not_found", "error"
+]
 Seat = Literal["you", "opponent"]
 
 
@@ -136,7 +138,7 @@ class PendingDecision(CompactModel):
 
 
 class GameStateResult(CompactModel):
-    """The latest Arena game as this player sees it."""
+    """One Arena game, the latest unless an earlier one was asked for, as this player sees it."""
 
     status: GameStateStatus
     server_version: str = Field(
@@ -147,12 +149,19 @@ class GameStateResult(CompactModel):
         ),
     )
     message: str | None = None
+    games_in_log: int | None = Field(
+        default=None,
+        description=(
+            "How many games Arena's log holds (since the client last started); games_back "
+            "counts back from the latest of them. Absent when the log could not be read."
+        ),
+    )
     in_progress: bool | None = None
     result: str | None = Field(default=None, description="How the game ended, once it has.")
     event: str | None = Field(default=None, description="Arena's event name, e.g. Brawl_Ladder.")
     game_number: int | None = None
     seconds_since_last_update: int | None = Field(
-        default=None, description="Age of the newest game message in the log."
+        default=None, description="Age of this game's newest message in the log."
     )
     turn: TurnView | None = None
     you: PlayerView | None = None

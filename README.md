@@ -27,7 +27,7 @@ your client supplies the model, the server supplies fast, accurate MTG data and 
 | **Deck power assessment** *(experimental)* | `assess_deck_power`, `compare_deck_power` |
 | **[Companion app](#the-companion-app)** | `companion_set_active_deck` — puts a saved deck on the companion's live browser view; `companion_show_suggestions` — puts a list of suggested cards on the same view, as cards rather than as text; `companion_show_swaps` — puts proposed card trades on the same view, out-card and in-card side by side with the reasoning; `companion_show_tier_list` — puts cards ranked into named S–D tiers on the same view, each tier a lettered chip with its cards beside it; `companion_show_groups` — puts titled card groups on the same view, each a heading with its rationale paragraph and its cards beneath it; `companion_status` — read-only: reports whether the companion is running, its URL, how many tabs are open, and the exact command that launches it. The others all report `app_not_running` when the companion isn't up, and the agent can then open it for you |
 | **First-run setup** | `initialize_database`, `build_search_index` |
-| **[Live Arena game state](#live-arena-game-state)** *(separate `arena-game-state` server)* | `read_game_state` — reads your latest MTG Arena game straight from the client's log, so the agent can review a game or explain a play without a screenshot |
+| **[Live Arena game state](#live-arena-game-state)** *(separate `arena-game-state` server)* | `read_game_state` — reads your latest MTG Arena game, or an earlier one with `games_back`, straight from the client's log, so the agent can review a game or explain a play without a screenshot |
 
 Five **skills** layer expert reasoning on top of the tools — `magic-deckbuilding` (the
 orchestrator), `synergy-discovery`, `mana-curve-analysis`, and `format-legality` — so a client can
@@ -284,6 +284,12 @@ life totals, the turn and phase, your hand, both battlefields (tapped, attacking
 attachments), graveyards, exile, the stack, the plays the game is offering you, and what has
 happened so far (the latest 50 events, and further back through the game when the agent asks). Hidden information stays hidden: the opponent's hand and both libraries are
 counts only.
+
+It reads your latest game by default. Every game you have played since Arena last started is in
+the log, and each result says how many (`games_in_log`), so you can ask about an earlier one, such
+as "review the game before that": the agent passes `games_back` (0 is the latest game, 1 the one
+before it). A game the log no longer holds answers `game_not_in_log`. A previous Arena session's
+log, `Player-prev.log`, is read by pointing `MTGA_LOG_PATH` at it.
 
 It works by reading the log file the Arena client writes, which is the same thing deck trackers do.
 One setting has to be on:

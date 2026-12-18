@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A review can read an earlier game in the log.** `read_game_state` used to return only
+  the latest game, so a game played before it was out of reach. It now takes `games_back`
+  (0, the default, is the latest game; 1 the one before it), and every result read from
+  the log carries `games_in_log`, how many games the log holds. A game the log does not
+  hold answers `status="game_not_in_log"` with that count. An earlier game reads alone,
+  with its own board, events, event name and result, including an earlier game of a
+  best-of-three whose end Arena summarized. A call without `games_back` reads as before,
+  except that a new game that has connected but sent no state yet no longer hides the
+  game before it as "no game has been played".
+
 ## [0.9.2] - 2026-12-16
 
 ### Fixed

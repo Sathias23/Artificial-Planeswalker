@@ -1426,6 +1426,246 @@ class TestMatchDetails:
         assert 299 <= read(lines).seconds_since_last_update <= 310
 
 
+_HOUR_MS = 3_600_000
+
+
+def _ended(game_state_id: int, seat: int, info: dict, winner: int) -> dict:
+    """A state ending the game ``info`` describes, conceded by whoever is not ``winner``."""
+    over = {
+        **info,
+        "stage": "GameStage_GameOver",
+        "results": [
+            {
+                "scope": "MatchScope_Game",
+                "result": "ResultType_WinLoss",
+                "winningTeamId": winner,
+                "reason": "ResultReason_Concede",
+            }
+        ],
+    }
+    return a.game_state(game_state_id, seat, gameInfo=over)
+
+
+def _game(
+    *,
+    seat: int,
+    match_id: str,
+    event_id: str,
+    your_life: int,
+    gained: int,
+    hours_ago: int,
+    winner: int | None,
+) -> list[str]:
+    """One best-of-one game, its match room announced before the connect.
+
+    The connect and the first state arrive in one batch, as in a real log. Every game reports
+    its life gain under annotation id 80, as each game numbers its annotations afresh. A game
+    with a ``winner`` ends in the log and its match room completes.
+    """
+    stamp = int(time.time() * 1000) - hours_ago * _HOUR_MS
+    info = {"matchID": match_id, "gameNumber": 1, "stage": "GameStage_Play"}
+    other = 1 if seat == 2 else 2
+    players = [a.player(seat, life=your_life), a.player(other, life=20 - seat)]
+    gain = a.game_state(
+        2,
+        seat,
+        annotations=[a.annotation(80, ["ModifiedLife"], affected=[seat], life=gained)],
+    )
+    lines = [
+        a.room_line(match_id, seat, event_id, state_type="Playing"),
+        a.gre_line(
+            a.connect(seat),
+            opening_state(seat=seat, gameInfo=info, players=players),
+            timestamp_ms=stamp,
+        ),
+        a.gre_line(gain, timestamp_ms=stamp),
+    ]
+    if winner is not None:
+        lines += [
+            a.gre_line(_ended(3, seat, info, winner), timestamp_ms=stamp),
+            a.room_line(
+                match_id,
+                seat,
+                event_id,
+                state_type="MatchCompleted",
+                final_match_result=a.match_result(match_id, winner, "Concede"),
+            ),
+        ]
+    return lines
+
+
+# Seat 2 won game one; seat 1 lost game two; game three, seat 2 again, is still going.
+_GAME_1 = {
+    "seat": 2,
+    "match_id": "match-1",
+    "event_id": "Standard_Ladder",
+    "your_life": 11,
+    "gained": 1,
+    "hours_ago": 3,
+    "winner": 2,
+}
+_GAME_2 = {
+    "seat": 1,
+    "match_id": "match-2",
+    "event_id": "Historic_Play",
+    "your_life": 12,
+    "gained": 2,
+    "hours_ago": 2,
+    "winner": 2,
+}
+_GAME_3 = {
+    "seat": 2,
+    "match_id": "match-3",
+    "event_id": "Brawl_Ladder",
+    "your_life": 13,
+    "gained": 3,
+    "hours_ago": 1,
+    "winner": None,
+}
+
+
+def _three_games() -> list[str]:
+    return [*_game(**_GAME_1), *_game(**_GAME_2), *_game(**_GAME_3)]
+
+
+class TestAnEarlierGame:
+    """A review can ask for a game before the latest one in the log, counting back from it."""
+
+    def test_the_latest_game_is_read_by_default_and_the_games_are_counted(self, read):
+        result = read(_three_games())
+
+        assert result.status == "ok"
+        assert result.games_in_log == 3
+        assert result.in_progress is True
+        assert (result.you.life, result.opponent.life) == (13, 18)
+        assert result.recent_events == ["T5 you gained 3 life"]
+        assert result.event == "Brawl_Ladder"
+
+    def test_the_game_before_the_latest_is_read_alone(self, read):
+        result = read(_three_games(), games_back=1)
+
+        assert result.status == "ok"
+        assert result.games_in_log == 3
+        # Seat 1 in this game: the Serra Angel is yours, the Grizzly Bears are theirs.
+        assert (result.you.life, result.opponent.life) == (12, 19)
+        assert _names(result.you.battlefield) == ["Serra Angel"]
+        assert result.you.hand_count == 3
+        assert result.recent_events == ["T5 you gained 2 life"]
+        assert result.in_progress is False
+        assert result.result == "you lost (concede)"
+        assert result.warnings == []
+        # Its age is its own last message's, not the next game's first.
+        assert 7199 <= result.seconds_since_last_update <= 7210
+
+    def test_each_game_lists_its_own_events_when_annotation_ids_repeat(self, read):
+        lines = _three_games()
+
+        events = [read(lines, games_back=back).recent_events for back in (0, 1, 2)]
+
+        assert events == [
+            ["T5 you gained 3 life"],
+            ["T5 you gained 2 life"],
+            ["T5 you gained 1 life"],
+        ]
+
+    def test_an_earlier_game_reads_its_own_match_room(self, read):
+        # The next match's room is announced before that game connects, while this game is
+        # still the latest.
+        assert read(_three_games(), games_back=1).event == "Historic_Play"
+        assert read(_three_games(), games_back=2).event == "Standard_Ladder"
+
+    def test_an_earlier_game_of_three_ended_in_a_summary_takes_its_own_result_from_the_room(
+        self, read
+    ):
+        def started(number: int) -> str:
+            info = {"matchID": "bo3", "gameNumber": number, "stage": "GameStage_Play"}
+            return a.gre_line(a.connect(2), opening_state(gameInfo=info))
+
+        def ended(number: int, winner: int) -> str:
+            info = {"matchID": "bo3", "gameNumber": number}
+            return a.gre_line(_ended(2, 2, info, winner))
+
+        def game_result(winner: int, reason: str) -> dict:
+            return {
+                "scope": "MatchScope_Game",
+                "result": "ResultType_WinLoss",
+                "winningTeamId": winner,
+                "reason": f"ResultReason_{reason}",
+            }
+
+        final = {
+            "matchId": "bo3",
+            "resultList": [
+                game_result(2, "Concede"),
+                game_result(1, "Game"),
+                game_result(1, "Game"),
+                {**game_result(1, "Game"), "scope": "MatchScope_Match"},
+            ],
+        }
+        lines = [
+            a.room_line("bo3", 2, "Traditional_Ladder", state_type="Playing"),
+            started(1),
+            a.summary_lines((86, 256), (0, 0), requests=("IntermissionReq",)),
+            started(2),
+            ended(2, winner=1),
+            started(3),
+            ended(3, winner=1),
+            a.room_line(
+                "bo3",
+                2,
+                "Traditional_Ladder",
+                state_type="MatchCompleted",
+                final_match_result=final,
+            ),
+        ]
+
+        result = read(lines, games_back=2)
+
+        assert result.games_in_log == 3
+        assert result.game_number == 1
+        assert result.in_progress is False
+        assert result.result == "you won (concede)"
+        assert result.event == "Traditional_Ladder"
+        assert len([w for w in result.warnings if "never logged" in w]) == 1
+        assert len([w for w in result.warnings if "summarized 1 batch " in w]) == 1
+
+    def test_a_game_the_log_does_not_hold_is_reported(self, read):
+        result = read([*_game(**_GAME_1), *_game(**_GAME_2)], games_back=2)
+
+        assert result.status == "game_not_in_log"
+        assert result.games_in_log == 2
+        assert "2 games" in result.message
+        assert result.you is None
+
+    @pytest.mark.parametrize(
+        "lines", [[], [a.gre_line(a.connect(2))]], ids=["nothing", "a-connect-and-no-state"]
+    )
+    def test_a_log_with_no_game_counts_none(self, read, lines):
+        result = read(lines)
+
+        assert result.status == "no_game"
+        assert result.games_in_log == 0
+
+    def test_a_game_that_has_connected_but_sent_no_state_is_not_yet_the_latest(self, read, opening):
+        result = read([*opening, a.gre_line(a.connect(1))])
+
+        assert result.status == "ok"
+        assert result.games_in_log == 1
+        assert result.you.life == 20
+        assert _names(result.you.hand) == ["Giant Growth", "Grizzly Bears"]
+
+    def test_a_log_that_opens_mid_game_counts_that_game(self, read):
+        second = opening_state(
+            seat=1, gameInfo={"matchID": "match-2", "gameNumber": 1, "stage": "GameStage_Play"}
+        )
+        lines = [a.gre_line(opening_state()), a.gre_line(a.connect(1), second)]
+
+        latest, earlier = read(lines), read(lines, games_back=1)
+
+        assert (latest.games_in_log, earlier.games_in_log) == (2, 2)
+        assert (latest.you.life, earlier.you.life) == (18, 20)
+
+
 class TestCardText:
     def test_is_off_unless_asked_for(self, read, opening):
         assert read(opening).card_text == {}
@@ -1940,6 +2180,19 @@ class TestTheMcpTool:
         assert by_default["earlier_events"] == 10
         assert len(asked["recent_events"]) == 60
         assert "earlier_events" not in asked
+
+    async def test_the_tool_reads_an_earlier_game_on_request(
+        self, tmp_path: Path, card_database: Path
+    ):
+        log = a.write_log(tmp_path / "Player.log", [*_game(**_GAME_1), *_game(**_GAME_2)])
+        server = build_server(log_path=log, card_database=card_database)
+
+        _, structured = await server.call_tool("read_game_state", {"games_back": 1})
+
+        assert structured["status"] == "ok"
+        assert structured["games_in_log"] == 2
+        assert structured["you"]["life"] == 11
+        assert structured["recent_events"] == ["T5 you gained 1 life"]
 
     async def test_a_missing_log_is_a_status_not_an_error(self, tmp_path: Path):
         server = build_server(log_path=tmp_path / "Player.log")
