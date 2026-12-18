@@ -649,6 +649,8 @@ class SnapshotBuilder:
         The game's own ``gameInfo`` is read first. When it never says the game ended, because the
         client summarized the batch that held the final state instead of logging it, the match
         room's final result is used, provided the room has completed and is this game's match.
+        A game a later game has superseded has ended even when neither says how, so it is not in
+        progress and has no result.
         """
         info = self._tracker.game_info
         over = info.get("stage") == "GameStage_GameOver" or info.get("matchState") in (
@@ -658,7 +660,7 @@ class SnapshotBuilder:
         if not over:
             from_room = self._room_game_result()
             if from_room is None:
-                return True, None, False
+                return not self._tracker.superseded, None, False
             return False, self._outcome(from_room), True
         game_results = _game_scope(info.get("results"))
         if not game_results:
@@ -681,8 +683,10 @@ class SnapshotBuilder:
         """Return this game's result from a completed match room, or ``None``.
 
         The room is used only when it names this game's match: a wrong "finished" would end a live
-        game, so a room whose match is another, or is not known, is not used. The last game-scope
-        result is the latest game's, since a room completes only after the match's last game.
+        game, so a room whose match is another, or is not known, is not used. The room lists one
+        game-scope result per game of the match, so this game's is the one at its game number; the
+        last stands in when the number is missing or out of range, and is the latest game's anyway,
+        since a room completes only after the match's last game.
         """
         room = self._tracker.room
         if room.get("stateType") != _MATCH_COMPLETED:
@@ -700,7 +704,12 @@ class SnapshotBuilder:
         if not match_id or not room_ids or any(room_id != match_id for room_id in room_ids):
             return None
         game_results = _game_scope(final.get("resultList"))
-        return game_results[-1] if game_results else None
+        if not game_results:
+            return None
+        number = self._tracker.game_info.get("gameNumber")
+        if isinstance(number, int) and 1 <= number <= len(game_results):
+            return game_results[number - 1]
+        return game_results[-1]
 
     def _event_name(self) -> str | None:
         room = self._tracker.room
@@ -797,5 +806,10 @@ class SnapshotBuilder:
             result.warnings.append(
                 "Arena never logged this game's final state, so the result comes from its match "
                 "summary and the board shows the last state it did log."
+            )
+        elif not in_progress and outcome is None:
+            result.warnings.append(
+                "Arena never logged how this game ended, and a later game has started since, so "
+                "it has no result and the board shows the last state it did log."
             )
         return result
