@@ -8,7 +8,7 @@ sources: []
 companions: []
 after: []
 assignee: ""
-refined: false
+refined: true
 hitl: false
 risk: low
 ---
@@ -69,3 +69,4 @@ Verify: a synthetic log of three games, read through `read_game_state` with no a
 - Note: 2026-12-18, build: an earlier game reads its own match room (event name, and its result when Arena summarized its end), not the next match's room announced before the next game's connect; an earlier game of a best-of-three takes its own game's result from the completed match room.
 - Behaviour is tested through `read_game_state` on a synthetic log (`tests/fixtures/arena.py`); a real `Player.log` is never committed.
 - Decision: 2026-12-18, Brad: picked from the tool-issues review after 0.9.2, to be built next in its own thread.
+- Decision: 2026-12-18, Brad, code review: approved the build's requirement edits and the default-call difference (a connect with no state no longer hides the game before it); refined. Review patches: a game a later game has superseded never reads as in progress; a bad message cannot stop a game split.

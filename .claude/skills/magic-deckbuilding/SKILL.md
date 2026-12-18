@@ -355,7 +355,7 @@ server (id `arena-game-state`) with that one read-only tool.
 
 | Tool | Key params | `status` values (payload on `ok`) |
 |------|-----------|-----------------------------------|
-| `read_game_state` | `recent_events=50` (0–500), `include_card_text=False`, `games_back=0` (0 = latest game, 1 = the one before) | `ok` (`you`, `opponent`, `turn`, `stack`, `pending_decision`, `recent_events`, `earlier_events`; `in_progress` false + `result` once the game is over) · `no_game` · `game_not_in_log` (fewer games than `games_back` reaches) · `detailed_logs_disabled` · `log_not_found` · `error`; every status carries `server_version`, and every status read from the log carries `games_in_log` |
+| `read_game_state` | `recent_events=50` (0–500), `include_card_text=False`, `games_back=0` (0 = latest game, 1 = the one before) | `ok` (`you`, `opponent`, `turn`, `stack`, `pending_decision`, `recent_events`, `earlier_events`; `in_progress` false + `result` once the game is over) · `no_game` · `game_not_in_log` (`games_back` is `games_in_log` or more) · `detailed_logs_disabled` · `log_not_found` · `error`; every status carries `server_version`, and every status read from the log carries `games_in_log` |
 
 - Call it again for every new question: it reads the current state each time and remembers nothing.
 - It reads the latest game unless told otherwise. `games_in_log` says how many games the log holds

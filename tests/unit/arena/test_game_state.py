@@ -1629,12 +1629,19 @@ class TestAnEarlierGame:
         assert len([w for w in result.warnings if "never logged" in w]) == 1
         assert len([w for w in result.warnings if "summarized 1 batch " in w]) == 1
 
-    def test_a_game_the_log_does_not_hold_is_reported(self, read):
-        result = read([*_game(**_GAME_1), *_game(**_GAME_2)], games_back=2)
+    @pytest.mark.parametrize(
+        ("games", "games_back"),
+        [((_GAME_1, _GAME_2), 2), ((_GAME_1, _GAME_2, _GAME_3), 3)],
+        ids=["two-games-two-back", "three-games-three-back"],
+    )
+    def test_a_game_the_log_does_not_hold_is_reported(self, read, games, games_back):
+        lines = [line for game in games for line in _game(**game)]
+
+        result = read(lines, games_back=games_back)
 
         assert result.status == "game_not_in_log"
-        assert result.games_in_log == 2
-        assert "2 games" in result.message
+        assert result.games_in_log == len(games)
+        assert f"{len(games)} games" in result.message
         assert result.you is None
 
     @pytest.mark.parametrize(
@@ -1653,6 +1660,62 @@ class TestAnEarlierGame:
         assert result.games_in_log == 1
         assert result.you.life == 20
         assert _names(result.you.hand) == ["Giant Growth", "Grizzly Bears"]
+
+    def test_the_game_before_the_latest_reads_while_a_new_game_has_only_connected(self, read):
+        lines = [*_game(**_GAME_1), *_game(**_GAME_2), a.gre_line(a.connect(1))]
+
+        result = read(lines, games_back=1)
+
+        assert result.status == "ok"
+        assert result.games_in_log == 2
+        assert result.recent_events == ["T5 you gained 1 life"]
+
+    def test_an_earlier_game_whose_end_was_never_logged_is_over_with_no_result(self, read):
+        # Game one of a best-of-three ended in a summarized batch; game two is under way, so the
+        # match room has not completed and nothing says how game one ended.
+        def started(number: int) -> str:
+            info = {"matchID": "bo3", "gameNumber": number, "stage": "GameStage_Play"}
+            return a.gre_line(a.connect(2), opening_state(gameInfo=info))
+
+        lines = [
+            a.room_line("bo3", 2, "Traditional_Ladder", state_type="Playing"),
+            started(1),
+            a.summary_lines((86, 256), (0, 0), requests=("IntermissionReq",)),
+            started(2),
+        ]
+
+        earlier, latest = read(lines, games_back=1), read(lines)
+
+        assert earlier.game_number == 1
+        assert earlier.in_progress is False
+        assert earlier.result is None
+        assert earlier.pending_decision is None
+        assert len([w for w in earlier.warnings if "never logged how this game ended" in w]) == 1
+        assert latest.in_progress is True
+        assert not [w for w in latest.warnings if "never logged" in w]
+
+    def test_a_bad_message_ahead_of_a_connect_still_starts_the_next_game(
+        self, read, opening, monkeypatch
+    ):
+        apply = GameTracker.apply
+
+        def apply_or_break(self, message):
+            if message.get("type") == "GREMessageType_Unseen":
+                raise TypeError("a shape nobody has seen yet")
+            apply(self, message)
+
+        monkeypatch.setattr(GameTracker, "apply", apply_or_break)
+        second = opening_state(
+            seat=1, gameInfo={"matchID": "match-2", "gameNumber": 1, "stage": "GameStage_Play"}
+        )
+        lines = [*opening, a.gre_line({"type": "GREMessageType_Unseen"}, a.connect(1), second)]
+
+        latest, earlier = read(lines), read(lines, games_back=1)
+
+        assert (latest.games_in_log, latest.game_number) == (2, 1)
+        # The first game is read whole and alone: seat 2, its hand untouched by the second.
+        assert earlier.you.life == 20
+        assert _names(earlier.you.hand) == ["Giant Growth", "Grizzly Bears"]
 
     def test_a_log_that_opens_mid_game_counts_that_game(self, read):
         second = opening_state(
@@ -1743,6 +1806,7 @@ class TestTheServerVersion:
 
         assert result.status == status
         assert result.server_version == __version__
+        assert result.games_in_log == 0
 
     def test_a_missing_log_names_it(self, tmp_path: Path):
         result = read_game_state(log_path=tmp_path / "absent" / "Player.log")
@@ -2118,6 +2182,7 @@ class TestAnUnexpectedLogShape:
 
         assert result.status == "error"
         assert "a shape nobody has seen yet" in result.message
+        assert result.games_in_log == 1
 
 
 class TestARelativeCardDatabasePath:

@@ -42,7 +42,7 @@ def read_game_state(
 
     Returns:
         A result whose ``status`` is ``ok`` (a game was found, in progress or finished),
-        ``no_game``, ``game_not_in_log`` (the log holds fewer games than ``games_back`` reaches),
+        ``no_game``, ``game_not_in_log`` (``games_back`` is ``games_in_log`` or more),
         ``detailed_logs_disabled``, ``log_not_found`` or ``error``. Every result from a log that
         was read carries ``games_in_log``. Never raises for a missing, unreadable or unexpected
         log.

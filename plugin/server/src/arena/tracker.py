@@ -17,15 +17,20 @@ the ids they already had.
 A log holds every game played since the client started, so :class:`GameHistory` replays it into
 one tracker per game, starting a new one at each game's connect message. Nothing carries from one
 game to the next but the match room, which is announced before the game it belongs to connects.
+No captured log holds a mid-game reconnect yet; if one sends a connect message, the game is split
+in two there.
 
 The log format is undocumented, so every container is checked before it is walked: a field that
 is ``null`` or the wrong type where a list or an object was expected is treated as absent.
 """
 
+import logging
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _FULL_STATE = "GameStateType_Full"
 _CONNECT = "GREMessageType_ConnectResp"
@@ -173,6 +178,9 @@ class GameTracker:
         self.pending: PendingRequest | None = None
         self.game_state_id: int | None = None
         self.summarized = 0
+        # Set once a later game has connected: this game has ended, whether or not its end was
+        # logged.
+        self.superseded = False
         self.events: list[GameEvent] = []
         # Each annotation read for events, by id, with the game state it was read in, so that
         # one sent again is not recorded twice.
@@ -515,7 +523,12 @@ class GameHistory:
                 self._start_game()
             if stamp is not None:
                 self._current.last_timestamp_ms = stamp
-            self._current.apply(message)
+            try:
+                self._current.apply(message)
+            except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                # Caught per message, not per batch: a bad message ahead of a connect in the same
+                # batch must not stop the split, or two games would read as one.
+                logger.warning("Skipped an Arena game message of an unexpected shape: %r", exc)
 
     def feed_room(self, document: dict[str, Any]) -> None:
         """Record a match-room announcement for the latest game and each earlier game it names.
@@ -537,10 +550,15 @@ class GameHistory:
         self._current.note_summarized()
 
     def _start_game(self) -> None:
-        """Start a new game at a connect message, inheriting the latest room."""
+        """Start a new game at a connect message, inheriting the latest room.
+
+        Every connect starts a game. A mid-game reconnect that sent one would split its game in
+        two here; no captured log holds one yet, so that is unhandled.
+        """
         previous = self._current
         self._current = GameTracker(room=previous.room)
         if previous.has_game:
+            previous.superseded = True
             previous.pin_room()
             self._earlier.append(previous)
             self._superseded += 1

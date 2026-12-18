@@ -141,3 +141,37 @@ history.game(games_back) # GameTracker | None
 - `uv run pytest tests/unit/arena` -- expected: all pass
 - `uv run ruff check . && uv run ruff format --check . && uv run mypy src/ && uv run mypy src/ --platform win32 && uv run pytest` -- expected: clean
 - `uv run python -m scripts.build_plugin` -- expected: `plugin/` rebuilt; drift committed
+
+## Code Review
+
+### 2026-12-18
+
+**Code review complete.** 1 `decision-needed`, 8 `patch`, 2 `defer`, 13 rejected (lenses: Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignment).
+
+- [x] [Review][Decision] Approve the build's requirement edits and the one default-call difference — the build rewrote requirement 1 (count on every status) and 3 ("two before the latest"), corrected the `Player-prev.log` boundary, and a log ending in a connect with no state now returns the previous game instead of `no_game`. Options: approve and set `refined: true`; revert the default-call difference (`no_game` again in that window); reword the requirements. Recommended: approve — `no_game` there is false, and the window is one batch wide in real logs. Resolved 2026-12-18: Brad approved; ticket `refined: true`.
+- [x] [Review][Patch] A superseded game with no recorded end reads as still in progress, with a pending decision [src/arena/snapshot.py:646]
+- [x] [Review][Patch] One malformed message aborts its batch, losing a connect and merging two games [src/arena/tracker.py:GameHistory.feed_gre]
+- [x] [Review][Patch] `games_in_log` unasserted on `detailed_logs_disabled` (0) and the render error (1) [tests/unit/arena/test_game_state.py]
+- [x] [Review][Patch] `games_back=1` in the connect-before-first-state window untested [tests/unit/arena/test_game_state.py]
+- [x] [Review][Patch] Verify line's out-of-range shape (3 games, `games_back=3`) untested [tests/unit/arena/test_game_state.py]
+- [x] [Review][Patch] Tool docstring still opens with "Read the latest MTG Arena game" [src/arena_server/server.py:38]
+- [x] [Review][Patch] `game_not_in_log` described as "fewer games than `games_back` reaches" [src/arena_server/server.py, src/arena/reader.py, .claude/skills/magic-deckbuilding/SKILL.md]
+- [x] [Review][Patch] Reconnect caveat absent at the split point [src/arena/tracker.py:GameHistory._start_game]
+- [x] [Review][Defer] `resultList` assumed to list game-scope results in game order [src/arena/snapshot.py:_room_game_result] — deferred: unverified medium; settle with a real best-of-three `MatchCompleted` room reduced to shapes (both real logs are Bo1).
+- [x] [Review][Defer] A connect inside a summarized batch merges two games, now also shifting `games_in_log` and `games_back` [src/arena/tracker.py:GameHistory.feed_gre] — deferred: pre-existing (2026-12-16 entry), unverified; settle with a log whose connect batch was summarized (10 of 10 real games log their connect).
+
+**Patches applied 2026-12-18.** A superseded game (a later game has connected) that never logged its end now reads `in_progress` false with no result and a warning; `GameHistory.feed_gre` catches a bad message per message so the split at a connect survives; new tests for the connect-only window with `games_back=1`, the 3-games-3-back shape, the superseded game, the bad message, and `games_in_log` on `no_game`/`detailed_logs_disabled`/`error`; tool and reader docstrings and the skill row reworded; reconnect caveat at the split point; CHANGELOG qualified. Proofs, each fix planted back out:
+- superseded check reverted to `return True, None, False`: `full suite (-m 'not integration'): 3849 collected, 1 failed, 0 errored, exit 1` — RED `tests/unit/arena/test_game_state.py::TestAnEarlierGame::test_an_earlier_game_whose_end_was_never_logged_is_over_with_no_result`
+- per-message catch removed: `full suite (-m 'not integration'): 3849 collected, 1 failed, 0 errored, exit 1` — RED `tests/unit/arena/test_game_state.py::TestAnEarlierGame::test_a_bad_message_ahead_of_a_connect_still_starts_the_next_game`
+- `GameHistory(keep=games_back)` in `scan_log`: `full suite (-m 'not integration'): 3849 collected, 1 failed, 0 errored, exit 1` — RED `tests/unit/arena/test_game_state.py::TestAnEarlierGame::test_the_game_before_the_latest_reads_while_a_new_game_has_only_connected`
+
+**Rejected**
+- plugin/ not regenerated — false: the review diff left plugin/ out; the commit carries it.
+- Negative `games_back` clamped silently — low: `recent_events` has no schema bound either; the reader documents the clamp.
+- Room announced after the connect untested — low: rooms route and pin by match id, so order does not matter.
+- `GameHistory.game` returns `None` for an evicted game — low: one caller sizes `keep` from `games_back`; documented.
+- `.env.example` omits `Player-prev.log` — low: outside the ticket; README covers `MTGA_LOG_PATH`.
+- Plan housekeeping (duplicate matrix ids, status fields, anchors, frozen intent provenance) — low: process artefact.
+- Summary line after the next connect lands on the wrong game — false: a summary replaces a batch in place, before the next connect.
+- Latest game's room result can differ from before — false: a room completes after the match's last game, so its number is the count.
+- Most tests use `src.arena.reader.read_game_state`, not MCP — low: the reader's established entry point; the tool is a pass-through tested once.

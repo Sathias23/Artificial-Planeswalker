@@ -35,7 +35,8 @@ def build_server(log_path: Path | None = None, card_database: Path | None = None
         include_card_text: bool = False,
         games_back: int = 0,
     ) -> GameStateResult:
-        """Read the latest MTG Arena game straight from the client's log: no screenshot needed.
+        """Read an MTG Arena game, the latest by default, straight from the client's log: no
+        screenshot needed.
 
         Use this whenever the user wants to review or understand a game they just played or are
         playing in MTG Arena ("what just happened?", "why did I lose that?", "how did that
@@ -47,10 +48,10 @@ def build_server(log_path: Path | None = None, card_database: Path | None = None
         with targets, and the plays the game is currently offering the user. Hidden information
         stays hidden: the opponent's hand and both libraries are counts only.
 
-        It reads the latest game in Arena's log, so call it again for a fresh state each time
-        the user asks; nothing is remembered between calls. A finished game is still returned
-        (``in_progress`` false, ``result`` set) so it can be reviewed. The log holds every game
-        since Arena last started, and ``games_in_log`` says how many: to review an earlier one,
+        By default it reads the latest game in Arena's log, so call it again for a fresh state
+        each time the user asks; nothing is remembered between calls. A finished game is still
+        returned (``in_progress`` false, ``result`` set) so it can be reviewed. The log holds every
+        game since Arena last started, and ``games_in_log`` says how many: to review an earlier one,
         such as the game before the one just played, set ``games_back``. Read-only: it cannot
         act in the game.
 
@@ -80,8 +81,8 @@ def build_server(log_path: Path | None = None, card_database: Path | None = None
             A result whose ``status`` is ``ok`` (``you``, ``opponent``, ``turn``, ``stack``,
             ``pending_decision``, ``recent_events`` and ``earlier_events`` describe the game),
             ``no_game`` (Arena has not played a game since it started), ``game_not_in_log``
-            (the log holds fewer games than ``games_back`` reaches; ``games_in_log`` says how
-            many it holds), ``detailed_logs_disabled`` (``message`` says how the user turns
+            (``games_back`` is ``games_in_log`` or more; ``games_in_log`` says how many games
+            the log holds), ``detailed_logs_disabled`` (``message`` says how the user turns
             logging on),
             ``log_not_found`` (Arena is not installed here or has never run) or ``error``.
             Every result read from the log carries ``games_in_log``, the number of games in it.

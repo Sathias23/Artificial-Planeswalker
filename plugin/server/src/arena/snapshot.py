@@ -649,6 +649,8 @@ class SnapshotBuilder:
         The game's own ``gameInfo`` is read first. When it never says the game ended, because the
         client summarized the batch that held the final state instead of logging it, the match
         room's final result is used, provided the room has completed and is this game's match.
+        A game a later game has superseded has ended even when neither says how, so it is not in
+        progress and has no result.
         """
         info = self._tracker.game_info
         over = info.get("stage") == "GameStage_GameOver" or info.get("matchState") in (
@@ -658,7 +660,7 @@ class SnapshotBuilder:
         if not over:
             from_room = self._room_game_result()
             if from_room is None:
-                return True, None, False
+                return not self._tracker.superseded, None, False
             return False, self._outcome(from_room), True
         game_results = _game_scope(info.get("results"))
         if not game_results:
@@ -804,5 +806,10 @@ class SnapshotBuilder:
             result.warnings.append(
                 "Arena never logged this game's final state, so the result comes from its match "
                 "summary and the board shows the last state it did log."
+            )
+        elif not in_progress and outcome is None:
+            result.warnings.append(
+                "Arena never logged how this game ended, and a later game has started since, so "
+                "it has no result and the board shows the last state it did log."
             )
         return result

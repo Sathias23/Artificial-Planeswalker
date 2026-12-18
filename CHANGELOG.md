@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the log carries `games_in_log`, how many games the log holds. A game the log does not
   hold answers `status="game_not_in_log"` with that count. An earlier game reads alone,
   with its own board, events, event name and result, including an earlier game of a
-  best-of-three whose end Arena summarized. A call without `games_back` reads as before,
+  finished best-of-three whose end Arena summarized; an earlier game whose end Arena never
+  logged at all reads as over, with no result. A call without `games_back` reads as before,
   except that a new game that has connected but sent no state yet no longer hides the
   game before it as "no game has been played".
 
