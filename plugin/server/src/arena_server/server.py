@@ -57,6 +57,15 @@ def build_server(log_path: Path | None = None, card_database: Path | None = None
         block: ...". Creatures in these lists are separated with "; ", since a card name may
         hold a comma. The opponent's face-down creature reads as "a face-down creature".
 
+        A permanent is listed on the battlefield of the player who controls it. One controlled
+        by a player other than its owner (stolen, or put onto the battlefield under the other
+        player) also carries ``owner`` ("you" or "opponent"), which is absent when its
+        controller owns it. ``recent_events`` records each change of control of a permanent on
+        the battlefield: "you gained control of Serra Angel", or "opponent regained control of
+        Serra Angel" when it goes back to its owner. A card that enters the battlefield under a
+        player other than its owner has its line end "under your control" or "under opponent's
+        control".
+
         By default it reads the latest game in Arena's log, so call it again for a fresh state
         each time the user asks; nothing is remembered between calls. A finished game is still
         returned (``in_progress`` false, ``result`` set) so it can be reviewed. The log holds every

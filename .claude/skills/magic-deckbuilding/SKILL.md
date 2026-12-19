@@ -365,7 +365,7 @@ server (id `arena-game-state`) with that one read-only tool.
 
 | Tool | Key params | `status` values (payload on `ok`) |
 |------|-----------|-----------------------------------|
-| `read_game_state` | `recent_events=50` (0–500), `include_card_text=False`, `games_back=0` (0 = latest game, 1 = the one before) | `ok` (`you`, `opponent`, `turn`, `stack`, `pending_decision`, `recent_events` (plays, damage, attacks, blocks and who stayed home), `earlier_events`; `in_progress` false + `result` once the game is over) · `no_game` · `game_not_in_log` (`games_back` is `games_in_log` or more) · `detailed_logs_disabled` · `log_not_found` · `error`; every status carries `server_version`, and every status read from the log carries `games_in_log` |
+| `read_game_state` | `recent_events=50` (0–500), `include_card_text=False`, `games_back=0` (0 = latest game, 1 = the one before) | `ok` (`you`, `opponent`, `turn`, `stack`, `pending_decision`, `recent_events` (plays, damage, attacks, blocks, who stayed home and changes of control), `earlier_events`; `in_progress` false + `result` once the game is over) · `no_game` · `game_not_in_log` (`games_back` is `games_in_log` or more) · `detailed_logs_disabled` · `log_not_found` · `error`; every status carries `server_version`, and every status read from the log carries `games_in_log` |
 
 - Call it again for every new question: it reads the current state each time and remembers nothing.
 - It reads the latest game unless told otherwise. `games_in_log` says how many games the log holds
@@ -382,6 +382,13 @@ server (id `arena-game-state`) with that one read-only tool.
   offered, the blockers included) and `no creature blocked (you); could block: ...`. Creatures in
   a list are separated with `; `, since a card name may hold a comma. Judge attacks and blocks
   from these lines; the opponent's face-down creature reads as `a face-down creature`.
+- A permanent is listed on the battlefield of the player who controls it. One whose owner is the
+  other player (stolen, or put onto the battlefield under the other player) carries `owner`
+  (`you` or `opponent`); no `owner` means its controller owns it. `recent_events` records each
+  change of control (`you gained control of Serra Angel`, and `opponent regained control of
+  Serra Angel` when it goes back to its owner), and a card entering the battlefield under a
+  player other than its owner has its line end `under your control` or `under opponent's
+  control`.
 - Fields with nothing to report are omitted, so no `flags` on a permanent means untapped and out
   of combat; identical cards are merged with a `count`.
 - A target, `attached_to`, `blocking` entry or option written `Name #N` means the card whose own

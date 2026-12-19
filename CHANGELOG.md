@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A review shows who owns and who controls a stolen card.** A permanent controlled by
+  someone other than its owner carried the flag `controlled_by_other_player`, which on your
+  own side read as if the opponent controlled it; a steal by an ability recorded no event;
+  and a card put onto the battlefield under the other player (Tasha's -6, an assimilate) was
+  logged without saying whose side it went to. The flag is gone: such a permanent, still
+  listed on its controller's battlefield, now carries `owner` (`you` or `opponent`).
+  `recent_events` records each change of control of a permanent on the battlefield (`you
+  gained control of Serra Angel`, and `opponent regained control of Serra Angel` when it goes
+  back to its owner), an undo that takes a steal back leaves no line, and a card that enters
+  the battlefield under a player other than its owner has its line end `under your control`
+  or `under opponent's control`. The opponent's face-down permanent stays `a face-down
+  creature`.
+
 ## [0.9.4] - 2026-12-19
 
 ### Added

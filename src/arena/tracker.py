@@ -47,6 +47,7 @@ _CONNECT = "GREMessageType_ConnectResp"
 _GAME_STATES = {"GREMessageType_GameStateMessage", "GREMessageType_QueuedGameStateMessage"}
 _UNDO = "GameStateUpdate_Undo"
 _STACK = "ZoneType_Stack"
+_BATTLEFIELD = "ZoneType_Battlefield"
 _ATTACKING = "AttackState_Attacking"
 _BLOCKING = "BlockState_Blocking"
 _DECLARE_ATTACKERS = "GREMessageType_DeclareAttackersReq"
@@ -65,9 +66,10 @@ class GameEvent:
     Attributes:
         turn: The turn number the event happened in, when known.
         kind: ``turn``, ``zone``, ``damage``, ``life``, ``counter``, ``token``, ``ability``,
-            ``attack``, ``block``, ``stayed_home``, ``no_attack``, ``could_block`` or
-            ``no_block``.
-        seat: The player the event belongs to (who cast, drew or lost life), when known.
+            ``attack``, ``block``, ``stayed_home``, ``no_attack``, ``could_block``,
+            ``no_block`` or ``control`` (a permanent on the battlefield changed controller).
+        seat: The player the event belongs to (who cast, drew or lost life, or took control of
+            a permanent), when known.
         grp_id: The card or token involved, when its identity is visible to this player.
         grp_ids: The cards an event names in a list: the attackers a creature blocked, or the
             creatures offered as attackers or blockers. ``None`` for one this player cannot see.
@@ -75,10 +77,13 @@ class GameEvent:
         source_zone: The zone type a card left (``ZoneType_Hand``).
         destination_zone: The zone type a card arrived in.
         amount: Damage dealt, life changed (signed) or counters changed (signed).
-        target_seat: The player damaged or attacked.
+        target_seat: The player damaged or attacked, or the owner of a permanent that changed
+            controller.
         target_grp_id: The permanent damaged or attacked.
         ability_id: The ability that triggered or was activated.
         counter_type: The engine's counter-kind number.
+        arrived_under: The player a card entered the battlefield under, set only when that is
+            not its owner.
         game_state_id: The game state whose message reported it.
     """
 
@@ -95,6 +100,7 @@ class GameEvent:
     target_grp_id: int | None = None
     ability_id: int | None = None
     counter_type: int | None = None
+    arrived_under: int | None = None
     game_state_id: int | None = None
 
 
@@ -322,12 +328,13 @@ class GameTracker:
         # The objects this state's objects replace: a full state replaces the whole board, so a
         # creature it resends mid-combat is compared with the one it had before, not with nothing.
         replaced = self.objects
+        undo = state.get("update") == _UNDO
         if state.get("type") == _FULL_STATE:
             self._reset_board()
             self.players = {}
             self.pending = None
             rolled_back_to = state.get("prevGameStateId")
-            if state.get("update") == _UNDO and isinstance(rolled_back_to, int):
+            if undo and isinstance(rolled_back_to, int):
                 # An undo resends the board as it stood at prevGameStateId, skipping the states
                 # in between, so what happened in those states did not happen.
                 self.events[:] = [
@@ -370,6 +377,7 @@ class GameTracker:
                 self.zones[zone["zoneId"]] = zone
         attacks: list[int] = []
         blocks: list[int] = []
+        controls: list[dict[str, Any]] = []
         for game_object in _dicts(state.get("gameObjects")):
             instance_id = game_object.get("instanceId")
             if isinstance(instance_id, int):
@@ -379,6 +387,10 @@ class GameTracker:
                     attacks.append(instance_id)
                 if _becomes(game_object, before, "blockState", _BLOCKING):
                     blocks.append(instance_id)
+                # An undo is compared with the board it rolls back, so a steal it takes back
+                # would read as control returning; the steal's own event goes with its state.
+                if not undo and self._changes_control(game_object, before):
+                    controls.append(game_object)
         for annotation in _dicts(state.get("persistentAnnotations")):
             if isinstance(annotation.get("id"), int):
                 self.annotations[annotation["id"]] = annotation
@@ -399,6 +411,7 @@ class GameTracker:
             if ending_turn is not None and any(map(_starts_turn, annotations))
             else new_turn
         )
+        self._record_control(controls, turn)
         renames = _renames(annotations)
         for annotation in annotations:
             if _starts_turn(annotation):
@@ -478,6 +491,16 @@ class GameTracker:
                     # left has its name.
                     named_by = original
                 game_object = self.objects.get(named_by, {})
+                # The new object, not the one it is named by: a spell's stack object is under its
+                # caster, who is not always the player the permanent entered under.
+                arrived = self.objects.get(instance_id, {})
+                arrived_under = _seat_of(arrived)
+                if (
+                    destination.get("type") != _BATTLEFIELD
+                    or not isinstance(arrived.get("ownerSeatId"), int)
+                    or arrived_under == arrived.get("ownerSeatId")
+                ):
+                    arrived_under = None
                 seat = (
                     game_object.get("controllerSeatId")
                     or destination.get("ownerSeatId")
@@ -491,6 +514,7 @@ class GameTracker:
                     category=str(details.get("category") or "") or None,
                     source_zone=source.get("type"),
                     destination_zone=destination.get("type"),
+                    arrived_under=arrived_under,
                 )
 
         if "AnnotationType_DamageDealt" in types:
@@ -548,6 +572,37 @@ class GameTracker:
                     grp_id=self._grp_id(affector) or ability.get("objectSourceGrpId"),
                     ability_id=ability.get("grpId"),
                 )
+
+    # -- control ------------------------------------------------------------------------------
+
+    def _changes_control(self, game_object: dict[str, Any], before: dict[str, Any]) -> bool:
+        """Whether ``game_object`` is a permanent that stayed on the battlefield under a new
+        controller.
+
+        A controller or owner that is not a number is a shape not seen before, and records
+        nothing.
+        """
+        zone_id = game_object.get("zoneId")
+        if zone_id != before.get("zoneId") or self._zone(zone_id).get("type") != _BATTLEFIELD:
+            return False
+        controller, was = game_object.get("controllerSeatId"), before.get("controllerSeatId")
+        return (
+            isinstance(controller, int)
+            and isinstance(was, int)
+            and isinstance(game_object.get("ownerSeatId"), int)
+            and controller != was
+        )
+
+    def _record_control(self, controls: list[dict[str, Any]], turn: int | None) -> None:
+        """Record who took control of each permanent that changed controller, with its owner."""
+        for permanent in controls:
+            self._event(
+                turn,
+                "control",
+                seat=permanent["controllerSeatId"],
+                grp_id=self._visible_grp_id(permanent["instanceId"]),
+                target_seat=permanent["ownerSeatId"],
+            )
 
     # -- combat -------------------------------------------------------------------------------
 
