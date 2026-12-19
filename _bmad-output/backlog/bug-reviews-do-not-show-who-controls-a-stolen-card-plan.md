@@ -3,7 +3,7 @@ title: 'Game reviews show who owns and who controls a stolen card'
 type: bugfix
 ticket: 'bug-reviews-do-not-show-who-controls-a-stolen-card'
 created: '2026-12-19'
-status: in-review
+status: done
 baseline_revision: 'c32d981e42e5bbc8c3a830ae0bd5211228a319f0'
 route: full
 route_source: auto
