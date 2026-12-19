@@ -354,8 +354,9 @@ class SnapshotBuilder:
         if attackers:
             view.flags.append("blocking")
             view.blocking = [self._name_of(attacker) for attacker in attackers]
-        if game_object.get("controllerSeatId") != owner:
-            view.flags.append("controlled_by_other_player")
+        controller = game_object.get("controllerSeatId")
+        if isinstance(owner, int) and isinstance(controller, int) and controller != owner:
+            view.owner = self._seat(owner)
         if isinstance(game_object.get("damage"), int) and game_object["damage"] > 0:
             view.damage = game_object["damage"]
         if isinstance(instance_id, int):
@@ -615,6 +616,9 @@ class SnapshotBuilder:
                 reason = f" ({event.category})" if event.category else ""
                 template = f"{{card}} moved {source} -> {destination}{reason}"
             text = template.format(who=who or "a player", card=card or "a card")
+            if event.arrived_under is not None:
+                side = "your" if self._seat(event.arrived_under) == "you" else "opponent's"
+                text += f" under {side} control"
             return prefix + text
         if event.kind == "damage":
             target = (
@@ -641,6 +645,10 @@ class SnapshotBuilder:
             ability = self._cards.ability_text(event.ability_id, card)
             detail = f": {ability}" if ability else ""
             return f"{prefix}{card or 'a card'} ability ({who or 'a player'}){detail}"
+        if event.kind == "control":
+            # Control coming back to the owner is the owner's line: "regained".
+            verb = "regained" if event.seat == event.target_seat else "gained"
+            return f"{prefix}{who or 'a player'} {verb} control of {card or _FACE_DOWN}"
         return self._describe_combat(event, prefix, who or "a player", card or _FACE_DOWN)
 
     def _describe_combat(self, event: GameEvent, prefix: str, who: str, card: str) -> str | None:

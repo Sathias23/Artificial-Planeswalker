@@ -80,7 +80,7 @@ class TestTheBoard:
         ]
         assert _names(opponent.graveyard) == ["Giant Growth"]
 
-    def test_a_stolen_permanent_is_listed_under_its_controller_and_flagged(self, read, opening):
+    def test_a_stolen_permanent_is_listed_under_its_controller_with_its_owner(self, read, opening):
         steal = a.game_state(
             2,
             2,
@@ -94,7 +94,9 @@ class TestTheBoard:
         assert "Serra Angel" in _names(result.you.battlefield)
         assert result.opponent.battlefield == []
         angel = next(c for c in result.you.battlefield if c.name == "Serra Angel")
-        assert angel.flags == ["controlled_by_other_player"]
+        assert angel.owner == "opponent"
+        assert angel.flags == []
+        assert "controlled_by_other_player" not in json.dumps(result.model_dump())
 
     def test_combat_state_is_flagged(self, read, opening):
         combat = a.game_state(
@@ -1059,6 +1061,341 @@ class TestCombatEvents:
         assert result.recent_events == ["T9 Grizzly Bears (you) attacked opponent"]
         assert result.status == "ok"
         assert result.you.life == 20
+
+
+class TestControlChanges:
+    """Who owns and who controls a permanent, and each change of control, on top of the opening.
+
+    In :func:`opening_state` you (seat 2) control your own Grizzly Bears (213) and the opponent
+    (seat 1) controls their own Serra Angel (310), both on the battlefield, at turn 5.
+    """
+
+    def _resend(self, game_state_id: int, *objects: dict, **fields) -> str:
+        return a.gre_line(a.game_state(game_state_id, 2, gameObjects=list(objects), **fields))
+
+    def _angel(self, controller: int, **extra) -> dict:
+        return a.card(
+            310, a.ANGEL, a.BATTLEFIELD, 1, controllerSeatId=controller, **a.stats(4, 4), **extra
+        )
+
+    def _bear(self, controller: int) -> dict:
+        return a.card(213, a.BEAR, a.BATTLEFIELD, 2, controllerSeatId=controller, **a.stats(3, 3))
+
+    def test_a_permanent_its_owner_controls_names_no_owner(self, read, opening):
+        result = read(opening)
+
+        battlefields = [*result.you.battlefield, *result.opponent.battlefield]
+        assert battlefields
+        assert all(card.owner is None for card in battlefields)
+        assert "owner" not in json.dumps(result.model_dump())
+        assert result.recent_events == []
+
+    @pytest.mark.parametrize(
+        ("permanent", "line"),
+        [
+            ("angel", "T5 you gained control of Serra Angel"),
+            ("bear", "T5 opponent gained control of Grizzly Bears"),
+        ],
+        ids=["you gain control", "the opponent gains control"],
+    )
+    def test_gaining_control_of_a_permanent_is_recorded(self, read, opening, permanent, line):
+        stolen = self._angel(2) if permanent == "angel" else self._bear(1)
+
+        result = read([*opening, self._resend(2, stolen)])
+
+        assert result.recent_events == [line]
+
+    def test_control_returning_to_the_owner_is_recorded(self, read, opening):
+        lines = [*opening, self._resend(2, self._angel(2)), self._resend(3, self._angel(1))]
+
+        result = read(lines)
+
+        assert result.recent_events == [
+            "T5 you gained control of Serra Angel",
+            "T5 opponent regained control of Serra Angel",
+        ]
+        assert [(card.name, card.owner) for card in result.opponent.battlefield] == [
+            ("Serra Angel", None)
+        ]
+
+    def test_a_permanent_moved_while_its_controller_changes_is_not_a_steal(self, read, opening):
+        # The same id in a new zone under a new controller: the zone guard, not the controller
+        # change, decides it. (A real move gives the card a new id, and its ZoneTransfer line.)
+        moved = {**self._angel(2), "zoneId": a.EXILE}
+
+        result = read([*opening, self._resend(2, moved, zones=[a.zone(a.EXILE, "Exile", [310])])])
+
+        assert result.recent_events == []
+
+    def _put_from_your_library(self, controller: int, owner: object = 2) -> str:
+        """Your library's top card (2048) enters the battlefield as 250 under ``controller``."""
+        put = a.game_state(
+            2,
+            2,
+            zones=[
+                a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 250, 310]),
+                a.zone(a.LIBRARY_2, "Library", list(range(2000, 2048)), owner=2),
+            ],
+            gameObjects=[
+                a.card(
+                    250,
+                    a.BEAR,
+                    a.BATTLEFIELD,
+                    2,
+                    controllerSeatId=controller,
+                    ownerSeatId=owner,
+                    **a.stats(2, 2),
+                )
+            ],
+            annotations=[
+                a.annotation(60, ["ObjectIdChanged"], affected=[2048], orig_id=2048, new_id=250),
+                a.annotation(
+                    61,
+                    ["ZoneTransfer"],
+                    affector=1,
+                    affected=[250],
+                    zone_src=a.LIBRARY_2,
+                    zone_dest=a.BATTLEFIELD,
+                    category="Put",
+                ),
+            ],
+        )
+        return a.gre_line(put)
+
+    def test_a_card_put_onto_the_battlefield_under_the_other_player_names_its_side(
+        self, read, opening
+    ):
+        result = read([*opening, self._put_from_your_library(controller=1)])
+
+        assert result.recent_events == [
+            "T5 Grizzly Bears moved library -> battlefield (Put) under opponent's control"
+        ]
+        bears = [card for card in result.opponent.battlefield if card.name == "Grizzly Bears"]
+        assert [card.owner for card in bears] == ["you"]
+
+    def test_a_card_entering_under_its_owner_reads_as_before(self, read, opening):
+        result = read([*opening, self._put_from_your_library(controller=2)])
+
+        assert result.recent_events == ["T5 Grizzly Bears moved library -> battlefield (Put)"]
+
+    def test_a_spell_entering_under_the_other_player_names_the_side_it_entered_on(
+        self, read, opening
+    ):
+        # The spell on the stack is yours; the permanent it becomes is the opponent's to control.
+        cast = self._resend(
+            2, a.card(410, a.BEAR, a.STACK, 2), zones=[a.zone(a.STACK, "Stack", [410])]
+        )
+        resolve = a.game_state(
+            3,
+            2,
+            zones=[
+                a.zone(a.STACK, "Stack", []),
+                a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 250, 310]),
+            ],
+            gameObjects=[a.card(250, a.BEAR, a.BATTLEFIELD, 2, controllerSeatId=1)],
+            diffDeletedInstanceIds=[410],
+            annotations=[
+                a.annotation(62, ["ObjectIdChanged"], affected=[410], orig_id=410, new_id=250),
+                a.annotation(
+                    63,
+                    ["ZoneTransfer"],
+                    affector=2,
+                    affected=[250],
+                    zone_src=a.STACK,
+                    zone_dest=a.BATTLEFIELD,
+                    category="Resolve",
+                ),
+            ],
+        )
+
+        result = read([*opening, cast, a.gre_line(resolve)])
+
+        assert result.recent_events == ["T5 Grizzly Bears resolved under opponent's control"]
+
+    def test_the_opponent_taking_your_face_down_creature_leaves_it_unnamed(self, read, opening):
+        def face_down(controller: int) -> dict:
+            return a.card(
+                215, a.ANGEL, a.BATTLEFIELD, 2, controllerSeatId=controller, isFacedown=True
+            )
+
+        lines = [
+            *opening,
+            self._resend(
+                2,
+                face_down(2),
+                zones=[a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 215, 310])],
+            ),
+            self._resend(3, face_down(1)),
+        ]
+
+        assert read(lines).recent_events == ["T5 opponent gained control of a face-down creature"]
+
+    def test_a_steal_taken_back_by_an_undo_leaves_no_event(self, read, opening):
+        # The engine resends the whole board as it stood before the steal.
+        undo = opening_state(game_state_id=3, update="GameStateUpdate_Undo", prevGameStateId=1)
+
+        result = read([*opening, self._resend(2, self._angel(2)), a.gre_line(undo)])
+
+        assert result.recent_events == []
+        assert [(card.name, card.owner) for card in result.opponent.battlefield] == [
+            ("Serra Angel", None)
+        ]
+
+    @pytest.mark.parametrize(
+        "seats",
+        [
+            {"controllerSeatId": None},
+            {"controllerSeatId": "2"},
+            {"controllerSeatId": 2, "ownerSeatId": "1"},
+        ],
+        ids=["controller missing", "controller not a number", "owner not a number"],
+    )
+    def test_a_seat_of_an_unknown_shape_records_no_control_change(self, read, opening, seats):
+        angel = self._angel(2)
+        angel.update(seats)
+        if angel["controllerSeatId"] is None:
+            del angel["controllerSeatId"]
+
+        result = read([*opening, self._resend(2, angel)])
+
+        assert result.status == "ok"
+        assert result.recent_events == []
+        assert (result.you.life, result.opponent.life) == (20, 18)
+        assert "Grizzly Bears" in _names(result.you.battlefield)
+        assert all(card.owner is None for card in result.you.battlefield)
+
+    def test_an_earlier_copy_with_a_seat_of_an_unknown_shape_records_no_control_change(
+        self, read, opening
+    ):
+        # Nothing to compare with: the copy before the change had no usable controller.
+        lines = [*opening, self._resend(2, self._angel("1")), self._resend(3, self._angel(2))]
+
+        result = read(lines)
+
+        assert result.status == "ok"
+        assert result.recent_events == []
+        angels = [card for card in result.you.battlefield if card.name == "Serra Angel"]
+        assert [card.owner for card in angels] == ["opponent"]
+
+    def test_an_arrival_whose_owner_has_an_unknown_shape_reads_as_before(self, read, opening):
+        put = self._put_from_your_library(controller=1, owner="2")
+
+        result = read([*opening, put])
+
+        assert result.status == "ok"
+        assert result.recent_events == ["T5 Grizzly Bears moved library -> battlefield (Put)"]
+
+    def test_an_opponents_card_entering_under_your_control_names_your_side(self, read, opening):
+        # The opponent's library's top card (1049) enters your side as 350.
+        put = a.game_state(
+            2,
+            2,
+            zones=[
+                a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 310, 350]),
+                a.zone(a.LIBRARY_1, "Library", list(range(1000, 1049)), owner=1),
+            ],
+            gameObjects=[
+                a.card(350, a.ANGEL, a.BATTLEFIELD, 1, controllerSeatId=2, **a.stats(4, 4))
+            ],
+            annotations=[
+                a.annotation(64, ["ObjectIdChanged"], affected=[1049], orig_id=1049, new_id=350),
+                a.annotation(
+                    65,
+                    ["ZoneTransfer"],
+                    affector=2,
+                    affected=[350],
+                    zone_src=a.LIBRARY_1,
+                    zone_dest=a.BATTLEFIELD,
+                    category="Put",
+                ),
+            ],
+        )
+
+        result = read([*opening, a.gre_line(put)])
+
+        assert result.recent_events == [
+            "T5 Serra Angel moved library -> battlefield (Put) under your control"
+        ]
+        angels = [card for card in result.you.battlefield if card.name == "Serra Angel"]
+        assert [card.owner for card in angels] == ["opponent"]
+
+    def test_a_change_of_control_is_listed_after_the_events_of_its_message(self, read, opening):
+        # The spell that took the Angel resolves in the message that moves it.
+        steal = self._resend(
+            2,
+            self._angel(2),
+            annotations=[a.annotation(80, ["ModifiedLife"], affector=213, affected=[2], life=1)],
+        )
+
+        assert read([*opening, steal]).recent_events == [
+            "T5 you gained 1 life",
+            "T5 you gained control of Serra Angel",
+        ]
+
+    def test_control_returning_at_cleanup_is_labelled_with_the_turn_it_ended(self, read, opening):
+        # "Until end of turn" control comes back in the message that starts the next turn.
+        cleanup = self._resend(
+            3,
+            self._angel(1),
+            a.card(420, a.BEAR, a.GRAVEYARD_2, 2),
+            turnInfo=a.turn(6, active=1),
+            zones=[
+                a.zone(a.HAND_2, "Hand", [201], owner=2),
+                a.zone(a.GRAVEYARD_2, "Graveyard", [420], owner=2),
+            ],
+            diffDeletedInstanceIds=[202],
+            annotations=[
+                a.annotation(89, ["ObjectIdChanged"], affected=[202], orig_id=202, new_id=420),
+                a.annotation(
+                    90,
+                    ["ZoneTransfer"],
+                    affector=2,
+                    affected=[420],
+                    zone_src=a.HAND_2,
+                    zone_dest=a.GRAVEYARD_2,
+                    category="Discard",
+                ),
+                a.annotation(91, ["NewTurnStarted"], affector=1, affected=[1]),
+            ],
+        )
+        lines = [*opening, self._resend(2, self._angel(2)), cleanup]
+
+        assert read(lines).recent_events == [
+            "T5 you gained control of Serra Angel",
+            "T5 you discarded Grizzly Bears",
+            "T5 opponent regained control of Serra Angel",
+            "T6 turn begins (opponent)",
+        ]
+
+    def test_a_steal_first_seen_in_a_reconnects_full_state_is_recorded(self, read, opening):
+        # A reconnect resends the whole board; it takes nothing back.
+        objects = [
+            self._angel(2) if game_object["instanceId"] == 310 else game_object
+            for game_object in opening_state()["gameStateMessage"]["gameObjects"]
+        ]
+        resend = opening_state(
+            game_state_id=2, update="GameStateUpdate_SendAndRecord", gameObjects=objects
+        )
+
+        assert read([*opening, a.gre_line(resend)]).recent_events == [
+            "T5 you gained control of Serra Angel"
+        ]
+
+    def test_a_stolen_copy_stays_apart_from_your_own_copy_of_the_card(self, read, opening):
+        yours = a.card(215, a.ANGEL, a.BATTLEFIELD, 2, **a.stats(4, 4))
+        lines = [
+            *opening,
+            self._resend(
+                2,
+                yours,
+                self._angel(2),
+                zones=[a.zone(a.BATTLEFIELD, "Battlefield", [210, 211, 212, 213, 214, 215, 310])],
+            ),
+        ]
+
+        angels = [card for card in read(lines).you.battlefield if card.name == "Serra Angel"]
+
+        assert [(card.count, card.owner) for card in angels] == [(None, None), (None, "opponent")]
 
 
 class TestEveryStateArenaSends:

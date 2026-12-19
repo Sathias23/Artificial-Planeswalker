@@ -53,7 +53,15 @@ class CardView(CompactModel):
         default_factory=list,
         description=(
             "Any of: tapped, summoning_sick, attacking, blocked, unblocked, blocking, token, "
-            "commander, face_down, controlled_by_other_player."
+            "commander, face_down."
+        ),
+    )
+    owner: Seat | None = Field(
+        default=None,
+        description=(
+            "Who owns a permanent controlled by the other player (one stolen, or put onto the "
+            "battlefield under the other player); absent when its controller owns it. The side "
+            "it is listed on is who controls it."
         ),
     )
     damage: int | None = Field(default=None, description="Damage marked on it this turn.")
