@@ -103,7 +103,8 @@ context:
 
 ## Plan Change Log
 
-- 2026-12-19: `_record_control` takes the objects collected in the loop instead of re-reading `self.objects` by id (INV-2 hardening found in self-review after the probes; the probed hunks are unchanged).
+- 2026-12-19: `_record_control` takes the objects collected in the loop instead of re-reading `self.objects` by id (INV-2 hardening found in self-review after the probes; the probed hunks are unchanged). Correction (code review, 2026-12-19): the seats come from the collected object, but the card's name and the face-down check still come through `_visible_grp_id`, which reads the stored object; after the loop that is the same object unless a state lists one instance twice.
+- 2026-12-19 (code review): control lines are recorded after the message's other annotation events, and before the turn start in a message that starts a turn, under the turn that was ending.
 
 ## Review Triage Log
 
@@ -125,3 +126,46 @@ context:
 - `uv run mypy src/` and `uv run mypy src/ --platform win32` -- expected: no errors
 - `uv run pytest -m "not integration"` -- expected: all pass
 - `uv run python -m scripts.build_plugin` then `git status --short plugin/` -- expected: only the regenerated arena files and skill change
+
+## Code Review
+
+### 2026-12-19
+
+**Code review complete.** 0 `decision-needed`, 10 `patch`, 2 `defer`, 11 rejected. Lenses: blind-hunter, edge-case-hunter, verification-gap, intent-alignment; none failed. Real-log check (shapes only): all 23 ZoneTransfers to the battlefield carry the moved object in the same message; a card changing zone gets a new instance id (49 ObjectIdChanged); no steal and no undo in either current log.
+
+- [x] [Review][Patch] The "under your control" arrival ending is never asserted: add an opponent-owned card entering under your control [src/arena/snapshot.py:619]
+- [x] [Review][Patch] No test pins the turn of a control change in a message that starts a turn [src/arena/tracker.py:414]
+- [x] [Review][Patch] Control detection on a non-undo full state (reconnect) is untested [src/arena/tracker.py:392]
+- [x] [Review][Patch] Control lines come before the same message's annotation events: record them after, but before the turn-start line in a message that starts a turn [src/arena/tracker.py:414]
+- [x] [Review][Patch] The Plan Change Log misstates what `_record_control` reads (the name and face-down check still come from the stored object) [src/arena/tracker.py:596]
+- [x] [Review][Patch] The same-id move test's comment calls it a blink; Arena gives a moved card a new id [tests/unit/arena/test_game_state.py:1121]
+- [x] [Review][Patch] Nothing checks a stolen copy stays apart from an owned copy of the same card [src/arena/snapshot.py:390]
+- [x] [Review][Patch] The CHANGELOG hides the flag's removal inside a Fixed entry and shortens The Borg Queen's assimilate [CHANGELOG.md:10]
+- [x] [Review][Patch] The ticket still lists the open question beside its settled note [_bmad-output/backlog/bug-reviews-do-not-show-who-controls-a-stolen-card.md:57]
+- [x] [Review][Patch] INV-2 is untested on the earlier copy's controller and on the arrival owner [tests/unit/arena/test_game_state.py:1244]
+- [x] [Review][Defer] Control detection rests on an assumed log shape (`controllerSeatId` changing on the same instance) [src/arena/tracker.py:578] — deferred: unverified, medium if real; settle with a real log holding a steal and record its shape in the ticket
+- [x] [Review][Defer] An undo without an int `prevGameStateId` keeps a rolled-back steal line [src/arena/tracker.py:331] — deferred: pre-existing for every event kind; unverified, settle with a real undo state's shape
+
+**Patches applied (2026-12-19).** Probe proofs, each with the tree staged first, one violation planted, `uv run python -m scripts.probe_harness --expect-red <node>` (harness exit 0, every expectation met) and the revert confirmed with `git diff --exit-code`:
+
+- "under your control" side forced to `opponent's`: `full suite (-m 'not integration'): 4002 collected, 1 failed, 0 errored, exit 1`, RED `test_an_opponents_card_entering_under_your_control_names_your_side`
+- control recorded after the turn advances: `full suite (-m 'not integration'): 4002 collected, 1 failed, 0 errored, exit 1`, RED `test_control_returning_at_cleanup_is_labelled_with_the_turn_it_ended`
+- control skipped on every full state: `full suite (-m 'not integration'): 4002 collected, 1 failed, 0 errored, exit 1`, RED `test_a_steal_first_seen_in_a_reconnects_full_state_is_recorded`
+- control recorded before the message's events (the old order): `full suite (-m 'not integration'): 4002 collected, 2 failed, 0 errored, exit 1`, RED `test_a_change_of_control_is_listed_after_the_events_of_its_message` and `test_control_returning_at_cleanup_is_labelled_with_the_turn_it_ended`
+- grouping key without `owner`: `full suite (-m 'not integration'): 4002 collected, 1 failed, 0 errored, exit 1`, RED `test_a_stolen_copy_stays_apart_from_your_own_copy_of_the_card`
+- earlier copy's controller accepted when not a number: `full suite (-m 'not integration'): 4002 collected, 1 failed, 0 errored, exit 1`, RED `test_an_earlier_copy_with_a_seat_of_an_unknown_shape_records_no_control_change`
+- arrival owner's number check removed: `full suite (-m 'not integration'): 4002 collected, 1 failed, 0 errored, exit 1`, RED `test_an_arrival_whose_owner_has_an_unknown_shape_reads_as_before`
+
+The comment, plan-note, CHANGELOG and ticket patches change no behaviour and have no probe.
+
+**Rejected:**
+- Your own face-down creature reads unnamed once the opponent takes it (raised twice): maybe-false, low if true; settle with a log showing whether Arena still sends its card id to you. The CHANGELOG's "opponent's face-down permanent" means one the opponent controls, as the test pins.
+- "regained" for an owner who never controlled the card: low, rarely visible; a correct fix needs per-permanent control history.
+- Substring assertions on `"owner"`: low; the fixture's names are fixed and the `owner is None` check beside it pins the field.
+- New docs read loosely: false; the field text and the skill bullet are explicit.
+- A start-of-turn control return labelled with the ending turn: maybe-false, low if true; no log shows the shape.
+- BUG-01's int guard drops a non-int seat: false; that is INV-2.
+- The arrival suffix needs the controller in the same state: false; 23 of 23 real ZoneTransfers to the battlefield carry the object.
+- BUG-06 checked on synthetic fixtures only: false; the ticket allows it and real logs are never committed.
+- Docs not covered by tests: false; project policy.
+- The undo and zone guards narrow what is recorded: false; both prevent false lines.

@@ -411,10 +411,15 @@ class GameTracker:
             if ending_turn is not None and any(map(_starts_turn, annotations))
             else new_turn
         )
-        self._record_control(controls, turn)
+        # A change of control follows from what this message resolved, so it is listed after the
+        # message's events; in a message that starts a turn, it goes before the turn start, under
+        # the turn that was ending (control that lasts "until end of turn" returns at cleanup).
+        pending_controls = controls
         renames = _renames(annotations)
         for annotation in annotations:
             if _starts_turn(annotation):
+                self._record_control(pending_controls, turn)
+                pending_controls = []
                 turn = new_turn
             event_source = annotation.get("id")
             if isinstance(event_source, int):
@@ -424,6 +429,7 @@ class GameTracker:
                     continue
                 self._recorded[event_source] = game_state_id
             self._record_events(annotation, turn, renames)
+        self._record_control(pending_controls, turn)
         for instance_id in _ints(state.get("diffDeletedInstanceIds")):
             self.objects.pop(instance_id, None)
 
