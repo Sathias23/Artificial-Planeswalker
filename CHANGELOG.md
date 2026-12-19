@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-20
+
 ### Removed
 
 - **The `controlled_by_other_player` flag.** `read_game_state` no longer sets it on a
@@ -801,7 +803,8 @@ Initial public release.
   action: `setup.py` imports the card database into the central directory
   automatically (the semantic index is built separately, see Added).
 
-[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.5
 [0.9.4]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.4
 [0.9.3]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.2
