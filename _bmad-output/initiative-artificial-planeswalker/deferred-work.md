@@ -102,3 +102,8 @@ Fix findings Brad dropped at the board review; ids are those stamped in `review-
 - The board still names an opponent's face-down creature when the object carries a card number (INV-1, plan flag 2). Pre-existing: `_object_name` is unchanged and the story's Never list keeps the board as is.
 - The board's `attacking` flag counts tentative `AttackState_Declared` picks, which the events do not list. Pre-existing: the flag logic is unchanged and the Never list forbids changing it here.
 - A creature put onto the battlefield attacking (a token from a trigger, ninjutsu, myriad) reads the same as a declared attack (`X (you) attacked opponent`). Deferred: Brad, 2026-12-19, ticket for later; no captured log holds one, so its shape is unverified, and the story does not ask for it.
+
+## Deferred from: code review of bug-reviews-do-not-show-who-controls-a-stolen-card-plan (2026-12-19)
+
+- Detecting a steal assumes `controllerSeatId` changes on the same instance while it stays on the battlefield (`src/arena/tracker.py:578`). No real log holds a steal; if Arena marks one with an annotation or a new instance id, the gained and regained lines never appear. Unverified, medium if real. Settle with a real log holding a steal and record its shape in bug 14's ticket.
+- An undo full state without an int `prevGameStateId` keeps a rolled-back steal line (`src/arena/tracker.py:331`). Pre-existing for every event kind: rollback has always needed an int `prevGameStateId`. Unverified; settle with a real undo state's shape, as neither current log holds one.
