@@ -29,6 +29,14 @@ INDEX_NOT_BUILT_MESSAGE = (
     "Then retry this."
 )
 
+#: Surfaced by a tool asked for owned counts (``include_owned``) when no collection of owned cards
+#: has been imported. Names the ``import_collection`` tool and the two columns its file needs.
+COLLECTION_NOT_IMPORTED_MESSAGE = (
+    "No collection of owned cards has been imported yet. Ask me to run the `import_collection` "
+    "tool with the path to a CSV file of your cards that has a `Count` and a `Name` column. Then "
+    "retry this."
+)
+
 #: Above this many candidates, an ``ambiguous`` lookup asks the caller to refine rather than choose.
 REFINE_THRESHOLD = 5
 

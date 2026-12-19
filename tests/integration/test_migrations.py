@@ -7,6 +7,10 @@ schema from :func:`~src.data.database.init_database`, populated with one deck, t
 Every migration runs twice: the first run adds its column(s) and leaves every existing value
 alone, the second changes nothing at all (schema and rows identical).
 
+``migrate_add_owned_cards.py`` adds tables rather than columns, so it has its own test at the end:
+the two collection tables are dropped from the current schema, and the script must recreate them
+without touching the other tables, and keep a stored row on a re-run.
+
 ``migrate_add_card_vec.py`` is deliberately absent: it is due for deletion (story 5.1).
 
 The database lives under the test's own ``tmp_path``: the root ``isolated_data_dir`` fixture points
@@ -28,6 +32,7 @@ import pytest
 import scripts.migrate_add_deck_card_commander as commander_migration
 import scripts.migrate_add_deck_strategy as strategy_migration
 import scripts.migrate_add_game_changer as game_changer_migration
+import scripts.migrate_add_owned_cards as owned_cards_migration
 import scripts.migrate_add_power_toughness as power_toughness_migration
 import scripts.migrate_deck_fields as deck_fields_migration
 from src.data.database import create_engine, create_session_factory, init_database
@@ -250,3 +255,49 @@ async def test_a_failed_strategy_index_step_is_completed_by_a_rerun() -> None:
     after = _snapshot(path)
     assert "strategy" in _column_names(after, "decks")
     assert _STRATEGY_INDEX in _index_names(after, "decks")
+
+
+_COLLECTION_TABLES = ("owned_cards", "collection_meta")
+
+
+def _table_sql(path: Path) -> dict[str, str]:
+    with closing(sqlite3.connect(path)) as conn:
+        return dict(conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'"))
+
+
+async def test_the_owned_cards_migration_adds_the_collection_tables_and_a_rerun_keeps_them() -> (
+    None
+):
+    """A pre-epic database (no collection tables) gains both; a re-run changes nothing, rows kept.
+
+    The pre-epic shape is the current schema with the two tables dropped, which is what a database
+    made before epic-owned-cards holds.
+    """
+    path = await _build_current_database()
+    current = _table_sql(path)
+    with closing(sqlite3.connect(path)) as conn:
+        for table in _COLLECTION_TABLES:
+            conn.execute(f"DROP TABLE {table}")
+        conn.commit()
+    before = _snapshot(path)
+    assert not set(_COLLECTION_TABLES) & set(_table_sql(path))
+
+    await owned_cards_migration.migrate()
+
+    migrated = _table_sql(path)
+    for table in _COLLECTION_TABLES:
+        assert migrated[table] == current[table], "the migration creates the model's own table"
+    assert _snapshot(path) == before, "the existing tables and rows are untouched"
+
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("INSERT INTO owned_cards (oracle_id, quantity) VALUES ('oracle-card-1', 3)")
+        conn.commit()
+
+    await owned_cards_migration.migrate()
+
+    assert _table_sql(path) == migrated
+    assert _snapshot(path) == before
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT oracle_id, quantity FROM owned_cards").fetchall() == [
+            ("oracle-card-1", 3)
+        ]

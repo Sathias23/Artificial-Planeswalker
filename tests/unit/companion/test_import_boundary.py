@@ -52,7 +52,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from src.data.repositories import CardRepository, ComboSnapshotRepository, DeckRepository
+from src.data.repositories import (
+    CardRepository,
+    CollectionRepository,
+    ComboSnapshotRepository,
+    DeckRepository,
+)
 
 # ---------------------------------------------------------------------------------------------
 # Repository layout — resolved from __file__, never from the current working directory (AC 7).
@@ -83,6 +88,9 @@ _REPO_WRITE_METHODS = frozenset(
         "update_card_quantity",
         "update_deck_color_identity",
         "merge_decks",
+        # CollectionRepository: the collection import's replace, and the DDL that precedes it.
+        "replace_collection",
+        "ensure_collection_tables",
     }
 )
 
@@ -716,10 +724,18 @@ _REPO_READ_METHODS = frozenset(
         "get_snapshot_state",
         "get_metadata",
         "get_variants_for_names",
+        # CollectionRepository
+        "get_collection_state",
+        "get_owned_count",
     }
 )
 
-_PINNED_REPOSITORIES = (DeckRepository, CardRepository, ComboSnapshotRepository)
+_PINNED_REPOSITORIES = (
+    DeckRepository,
+    CardRepository,
+    ComboSnapshotRepository,
+    CollectionRepository,
+)
 
 
 def _public_methods(cls: type) -> set[str]:

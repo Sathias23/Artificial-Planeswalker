@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The tools can know which cards you own.** A new `import_collection` tool reads a CSV file of
+  the cards you own from a path on your machine. The file needs a `Count` column and a `Name`
+  column in its header row, in any order and any letter case, and every other column is ignored,
+  so a Moxfield collection export imports as it is. Rows naming the same card are added together;
+  a row with a blank name, a name that matches no card or several cards, or a count that is not
+  a whole number of 1 or more is skipped and listed (the first 50), and the other rows still
+  import. Each import replaces the stored collection, except that a file whose rows are all
+  skipped, or that has none, stores nothing and keeps the old one. A file that is missing,
+  unreadable, not UTF-8, over 10 MB or without the two columns is rejected whole. The counts are
+  kept by card, so a card database update keeps them. `lookup_card_by_name` gains
+  `include_owned`: the found card then carries `owned_count` (0 if you own none) and
+  `collection_imported_at`, and with nothing imported the lookup answers
+  `collection_not_imported`. A lookup that does not ask answers exactly as before. A database made
+  before this release gets its collection tables on the first import, or ahead of it from
+  `uv run python scripts/migrate_add_owned_cards.py`.
+
 ## [0.9.5] - 2026-12-20
 
 ### Removed
