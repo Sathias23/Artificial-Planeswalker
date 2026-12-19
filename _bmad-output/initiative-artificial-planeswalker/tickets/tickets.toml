@@ -24,6 +24,13 @@ description = "read_game_state shows the decisions a post-game review judges: ev
 covers = []
 
 [[epic]]
+id = 14
+slug = "epic-owned-cards"
+title = "Deck advice knows the cards the operator owns"
+description = "An operator imports a plain list of the cards they own, from any source, and deck advice takes the owned counts into account; the project reads no game client and says nothing about getting a list out of one."
+covers = []
+
+[[epic]]
 id = 12
 slug = "epic-companion-game-review"
 title = "Game reviews point at the mistake in the companion"

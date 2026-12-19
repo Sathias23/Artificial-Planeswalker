@@ -1,0 +1,3 @@
+# epic-owned-cards: one entry per ticket, in build order. No ticket is planned yet; the stories are planned when the epic is refined.
+# Id 1 was a hands-on check of an Arena collector, removed on 2026-12-19 before it was pushed (the epic's Notes); it is not reused.
+next_id = 2
