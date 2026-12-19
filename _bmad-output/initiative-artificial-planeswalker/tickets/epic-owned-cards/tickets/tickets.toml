@@ -1,3 +1,33 @@
-# epic-owned-cards: one entry per ticket, in build order. No ticket is planned yet; the stories are planned when the epic is refined.
+# epic-owned-cards: one entry per story, in build order. Both stories edit src/mcp_server/server.py, the card schemas, the shipped skills and plugin/, and story 3 reads what story 2 stores, so they form one ordered lane.
 # Id 1 was a hands-on check of an Arena collector, removed on 2026-12-19 before it was pushed (the epic's Notes); it is not reused.
 next_id = 2
+
+[[entry]]
+id = 2
+type = "story"
+title = "The operator imports a file of owned cards and looks a count up"
+description = "The operator imports a CSV with Count and Name columns through a new tool and the database holds one owned count per card with the import time, replacing any earlier collection and surviving a card database refresh; lookup_card_by_name shows a card's count and that time when asked, and story 3's searches read the same store. Brad's Moxfield export of 2026-12-19 gave that site's own header for a fixture (the epic's Notes); a Deckbox export of a handful of made-up cards does the same for Deckbox before the README names it."
+verify = "Through the tools, a made-up CSV imports and its answer gives the rows read, cards stored, copies stored and each skipped row with its reason; lookup_card_by_name asked for owned counts shows a card's summed count and the import time; a second import replaces the first; a file with the wrong header stores nothing and echoes none of it; and with nothing imported the asking lookup answers with the status naming the import. In the test suite, a card database refresh that moves a card's row leaves its count as it was."
+covers = ["E14-REQ-01", "E14-REQ-02", "E14-REQ-03", "E14-REQ-04", "E14-REQ-05", "E14-REQ-06", "E14-REQ-07", "E14-REQ-08", "E14-REQ-09", "E14-REQ-10", "E14-REQ-11", "E14-REQ-12", "E14-REQ-13", "E14-REQ-15", "E14-REQ-17", "E14-REQ-18"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-4", "INV-5"]
+context = ["src/data/importers/scryfall.py", "src/data/database.py", "src/data/import_state.py", "src/data/models/deck_card.py", "src/data/repositories/card.py", "src/data/schemas/card.py", "src/mcp_server/server.py", "src/mcp_server/tools/deck_import.py", "src/mcp_server/tools/card_lookup.py", "scripts/migrate_add_card_vec.py", "tests/unit/companion/test_import_boundary.py", "tests/integration/mcp_server/test_infrastructure_failures.py", "README.md", ".claude/skills/magic-deckbuilding/SKILL.md"]
+after = []
+hitl = true
+risk = "medium"
+references = ["research — _bmad-output/initiative-artificial-planeswalker/technical-mtga-collection-ingestion-research-2026-06-28/technical-mtga-collection-ingestion-research-2026-06-28.md, Integration Patterns Analysis (D. Persistence target, G. Security / trust boundary)"]
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Searches show and filter on owned counts"
+description = "An agent asks search_cards, semantic_search_cards or find_similar_cards for owned counts and gets each card's count and the import time from what story 2 stored, and can keep each search to owned cards only. Brad checks it against his real collection, and the epic ships in a tagged release."
+verify = "With a made-up collection imported, each of the three searches returns owned counts and the import time when asked and its old answer when not; an owned-only search returns only owned cards, a semantic search for a card the collection holds among them; with nothing imported an asking search answers with the status naming the import; and the recall sanity eval passes."
+covers = ["E14-REQ-14", "E14-REQ-16", "E14-REQ-17", "E14-REQ-18"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-4", "INV-5"]
+context = ["src/mcp_server/tools/card_search.py", "src/mcp_server/tools/semantic_search.py", "src/mcp_server/tools/find_similar.py", "src/mcp_server/server.py", "src/data/repositories/card.py", "src/data/schemas/card.py", "src/search/query.py", ".claude/skills/magic-deckbuilding/SKILL.md", ".claude/skills/synergy-discovery/SKILL.md", ".claude/skills/format-legality/SKILL.md", ".claude/skills/mana-curve-analysis/SKILL.md"]
+after = [2]
+hitl = true
+risk = "medium"
+references = ["research — _bmad-output/initiative-artificial-planeswalker/technical-mtga-collection-ingestion-research-2026-06-28/technical-mtga-collection-ingestion-research-2026-06-28.md, Integration Patterns Analysis (E. The MCP surface), Architectural Patterns and Design (Resilience pattern)"]
+refine = true

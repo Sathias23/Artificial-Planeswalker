@@ -53,11 +53,19 @@ An operator who has imported a list of the cards they own gets deck advice that 
 - **E14-REQ-17 — Nothing imported:** IF no collection is imported, THEN a tool asked for owned counts or owned cards only shall answer with a status naming the import.
 - **E14-REQ-18 — Skills:** The shipped skills that name the search tools shall name the owned-count option, the owned-only filter and the collection import.
 
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **2** | Import a CSV of owned cards, keep the counts across a card refresh, and look one card's count up | E14-REQ-01 to E14-REQ-13, E14-REQ-15, E14-REQ-17, E14-REQ-18 | INV-1, INV-2, INV-3, INV-4, INV-5 | |
+| **3** | Owned counts and the owned-only filter on the three searches | E14-REQ-14, E14-REQ-16, E14-REQ-17, E14-REQ-18 | INV-1, INV-2, INV-3, INV-4, INV-5 | |
+
 ## Constraints
 
 - A collection list is untrusted input: the import bounds its size and checks every value before it reaches the database (2026-06-28 research, G. Security / trust boundary).
 - Every accepted file shape is turned into one internal entry at the edge, so a new shape is one adapter (2026-06-28 research, B. The canonical internal data contract).
 - The collection tables come with a hand-written `scripts/migrate_*.py` (`AGENTS.md`, Where things are), and nothing under `src/companion/` writes them (AD-2).
+- A database made before this epic has no collection table, and the server creates no tables at startup. A missing table reads as nothing imported, and the import creates the table itself or answers a status, as `src/data/import_state.py` does for its own table.
 - A card database refresh keeps every owned count. The refresh moves a card's row when a reprint becomes the printing that stands for the card, and moves only `deck_cards` with it; with foreign keys on, a table naming the card row that is not moved makes the refresh's clean-up fail at every run (`src/data/importers/scryfall.py`, `reconcile_oracle_identities`).
 
 ## Done when
@@ -66,7 +74,7 @@ An operator who has imported a list of the cards they own gets deck advice that 
 - Rows that name the same card are summed into one owned count.
 - A file holding a card name the card database does not know, or one that matches several cards, imports its other rows and reports that row.
 - A card database refresh that moves a card's row leaves that card's owned count as it was.
-- With Brad's real collection imported, the database holds the file's counts and a search that asks for owned cards only returns only cards he owns, each with its count; Brad records the check as a dated line in Notes. A call that does not ask answers as before, and the existing tools' tests pass unchanged (INV-3).
+- With Brad's real collection imported, the database holds the file's counts and a search that asks for owned cards only returns only cards he owns, each with its count; Brad records the check as a dated line in Notes. A call that does not ask answers as before: the existing tools' tests pass, changed only where they count or list the tools (INV-3).
 - The README says what a collection file looks like and how to import one, and nothing about getting one out of a game client (INV-5). It names Moxfield or Deckbox only when a file with the header of that site's own export imports in the test suite. A person checks this at review; `AGENTS.md` bars tests that scan documentation.
 - CI on `master` is green, `plugin/` and the skills are in step, and the epic ships in a tagged release.
 
@@ -82,7 +90,7 @@ An operator who has imported a list of the cards they own gets deck advice that 
 - Non-goal: a report of what changed against the previous collection; the import answers totals (Brad, 2026-12-19).
 - Non-goal: pasted text, and any layout but the accepted one.
 - Touch point: card-name resolution — card names resolve through the one resolver from story 5.6 (done), as it is; owner: epic-reliable-deck-workflows.
-- Touch point: the import pipeline, data model and tool modules — backlog stories of epic-quality-data-and-search and epic-quality-mcp-tools edit the same files and are pulled in when a story here touches one (re-scope of 2026-11-09); owners: those two epics.
+- Touch point: the import pipeline, data model and tool modules — backlog stories of epic-quality-data-and-search and epic-quality-mcp-tools edit the same files; the re-scope of 2026-11-09 pulls such a story in, and Brad ruled on 2026-12-19 that this epic pulls none in; owners: those two epics.
 
 ## References
 
@@ -105,8 +113,10 @@ An operator who has imported a list of the cards they own gets deck advice that 
 - Decision: 2026-12-19, Brad: the import reads the card name and the count and ignores every other column, because a card row stands for all its printings and the export's other columns hold one value throughout.
 - Decision: 2026-12-19, Brad: a file that is missing, unreadable, oversized or without the accepted header is rejected whole and none of it is echoed back, because the import is the first tool to read a file the caller names.
 - Decision: 2026-12-19, Brad: a new import replaces the stored collection; his export is the whole collection in one file.
-- Decision: 2026-12-19, Brad: a file with bad rows imports its good ones. Rows that matched on a partial name are stored and not listed; the answer lists only skipped rows. Read off Brad's export with the resolver as it is: about 96% of its names match a card name exactly, about 3.5% match as the front-face name of a two-name card, and under 0.5% do not resolve.
+- Decision: 2026-12-19, Brad: a file with bad rows imports its good ones. Rows that matched on a partial name are stored and not listed; the answer lists only skipped rows. Read off Brad's export with the resolver as it is: about 96% of its names match a card name exactly, about 3.5% match as the front-face name of a two-name card, and under 0.5% do not resolve. A Moxfield export of the same collection, read the same day, resolved every name exactly.
 - Decision: 2026-12-19, Brad: the import answers totals only, with no report of what changed against the previous collection.
 - Decision: 2026-12-19, Brad, what advice does: `search_cards`, `semantic_search_cards`, `find_similar_cards` and `lookup_card_by_name` show owned counts only when the call asks, and the three searches gain an optional filter that keeps results to owned cards. A tool asked either way when no collection is imported answers with a status that says so and how to import one, as the semantic tools answer `index_unavailable`.
 - Decision: 2026-12-19, Brad, what proves it worked: after an import the database holds the counts from the list, and searches can search on that data. He named no other measure, so the 2026-06-28 research's resolution rate and its rule that no unowned card is recommended without a flag are not written in.
-- Decision: 2026-12-19, Brad: the README names Moxfield and Deckbox once a real export from each has imported, and describes the columns until then. Nothing in the repository names the tool that made Brad's own list (INV-5).
+- Decision: 2026-12-19, Brad: the README names Moxfield and Deckbox once a real export from each has imported, and describes the columns until then. Nothing in the repository names the tool that made Brad's own list (INV-5). Moxfield's own header, read off a real export Brad made on 2026-12-19, is `"Count","Tradelist Count","Name","Edition","Condition","Language","Foil","Tags","Last Modified","Collector Number","Alter","Proxy","Purchase Price"`, with every field quoted; a fixture with this header and made-up rows earns the README's Moxfield line. Deckbox's header is not yet read.
+- Decision: 2026-12-19, Brad, split: two stories in one lane, story 3 after story 2. Story 2 holds the import, the refresh rule and the count on `lookup_card_by_name`, so a person who did not build it can see a stored count; story 3 holds the three searches. E14-REQ-17 and E14-REQ-18 are covered by both.
+- Decision: 2026-12-19, Brad: no backlog quality story is pulled in. Story 3 shares files with epic-quality-mcp-tools entries 4 and 11, and story 2 with epic-quality-data-and-search entries 1, 6 and 8; the set check of 2026-12-19 found no ordering dependency either way for entries 4 and 11, and entry 11 would bring seven backlog stories with it.
