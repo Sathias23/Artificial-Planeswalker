@@ -10,20 +10,33 @@ pre-filter + JOIN-to-``cards`` legality/games + oracle de-dup), and projects eac
 :class:`~src.search.connection.ConnectionFactory` connection (the vector index is reachable only on
 the sync sqlite-vec connection), not ``async`` over an ``AsyncSession``. Stateless (D5):
 ``format``/``games`` and every filter are per-call parameters; nothing is retained between calls.
+
+With ``include_owned`` or ``owned_only`` the search also reads the imported collection on the same
+connection: each hit carries its owned count beside ``distance`` and the answer the collection's
+import time, and ``owned_only`` is one more JOIN-side filter of the one hybrid query, so the
+window widening and the cap note work as for ``format``. Both fields are left out of the serialized
+answer whenever they are unset (INV-3).
 """
 
 import logging
 import sqlite3
 from collections.abc import Callable
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from src.data.repositories.collection import (
+    collection_state_on_connection,
+    owned_counts_on_connection,
+)
 from src.data.schemas.card import CardSummary
 from src.mcp_server.tools.card_search import mana_bounds_error
 from src.mcp_server.tools.messages import (
+    COLLECTION_NOT_IMPORTED_MESSAGE,
     DATABASE_NOT_INITIALIZED_MESSAGE,
     INDEX_NOT_BUILT_MESSAGE,
+    owned_note,
     semantic_cap_note,
 )
 from src.search.embedder import Embedder
@@ -58,10 +71,13 @@ class SemanticCardHit(BaseModel):
     Attributes:
         card: The lightweight card projection.
         distance: Raw vec0 L2 distance from the query embedding (smaller = more similar).
+        owned_count: With ``include_owned`` or ``owned_only``, how many copies of the card the
+            imported collection holds (0 when it holds none); otherwise absent.
     """
 
     card: CardSummary
     distance: float
+    owned_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SemanticSearchResult(BaseModel):
@@ -71,7 +87,9 @@ class SemanticSearchResult(BaseModel):
         status: ``ok`` (``cards`` populated), ``empty`` (a valid query/filters with no surviving
             matches), ``invalid`` (a query/filter value failed validation),
             ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet),
-            ``database_not_initialized`` (no card data yet), or ``error`` (the card database, the
+            ``database_not_initialized`` (no card data yet), ``collection_not_imported`` (asked
+            for ``include_owned`` or ``owned_only`` with no collection imported — run
+            ``import_collection``; no cards), or ``error`` (the card database, the
             sqlite-vec extension or the embedding model could not be used — ``message`` names
             which; answered by the tool edge in ``tools/failures.py``).
         cards: The ranked hits, nearest-first (empty unless ``status == "ok"``).
@@ -79,15 +97,27 @@ class SemanticSearchResult(BaseModel):
         query: The natural-language query reflected back to the caller.
         message: Human-facing summary — a nearest-first count, an adjust-your-query hint when
             empty, or the offending value when invalid.
+        collection_imported_at: When the search read the collection (``ok`` or ``empty`` with
+            ``include_owned`` or ``owned_only``), when that collection was imported (UTC);
+            otherwise absent.
     """
 
     status: Literal[
-        "ok", "empty", "invalid", "index_unavailable", "database_not_initialized", "error"
+        "ok",
+        "empty",
+        "invalid",
+        "index_unavailable",
+        "database_not_initialized",
+        "collection_not_imported",
+        "error",
     ]
     cards: list[SemanticCardHit] = []
     total_count: int = 0
     query: str
     message: str
+    collection_imported_at: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 def _validation_error(
@@ -152,6 +182,8 @@ def semantic_search_cards(
     format: str | None = None,
     games: list[str] | None = None,
     limit: int = 10,
+    include_owned: bool = False,
+    owned_only: bool = False,
 ) -> SemanticSearchResult:
     """Embed a natural-language query and return ranked, hybrid-filtered card hits.
 
@@ -179,11 +211,14 @@ def semantic_search_cards(
             empty/whitespace is normalized to ``None``.
         games: Restrict to platforms (``paper``/``arena``/``mtgo``) — JOIN-side availability filter.
         limit: Maximum number of de-duplicated hits to return (default 10).
+        include_owned: Also answer each hit's owned count and the collection's import time.
+        owned_only: Keep the hits to cards the imported collection holds; also answers the
+            counts, whatever ``include_owned`` says.
 
     Returns:
         A :class:`SemanticSearchResult` with ``status`` of ``ok`` / ``empty`` / ``invalid`` /
         ``index_unavailable`` (the ``card_vec`` index has not been built yet) /
-        ``database_not_initialized``.
+        ``database_not_initialized`` / ``collection_not_imported``.
 
     Raises:
         EmbeddingModelUnavailableError: If resolving ``embedder`` cannot load the model.
@@ -233,7 +268,18 @@ def semantic_search_cards(
             message=INDEX_NOT_BUILT_MESSAGE,
         )
 
-    # Resolved only now, past both guards: loading the model is the expensive (first run: a
+    # The collection last, still before the model loads: counts or the filter need one imported.
+    state = collection_state_on_connection(conn) if include_owned or owned_only else None
+    if (include_owned or owned_only) and state is None:
+        return SemanticSearchResult(
+            status="collection_not_imported",
+            query=query,
+            message=COLLECTION_NOT_IMPORTED_MESSAGE,
+        )
+    note = owned_note(state.imported_at, owned_only) if state is not None else ""
+    imported_at = state.imported_at if state is not None else None
+
+    # Resolved only now, past every guard: loading the model is the expensive (first run: a
     # download) step, and an install whose index is not built yet must not pay it to learn that.
     resolved_embedder = embedder() if callable(embedder) else embedder
     query_vector = resolved_embedder.encode(query)
@@ -247,6 +293,7 @@ def semantic_search_cards(
         mana_value_max=mana_value_max,
         format_legal=format,
         games=games,
+        owned_only=owned_only,
     )
 
     # The search stopped at its widest window with the filters still short: say so, so the caller
@@ -260,10 +307,16 @@ def semantic_search_cards(
             message=(
                 "No cards matched the query and filters. Try a broader description or relax the "
                 "filters (e.g. widen the mana range, drop a color, or remove the format filter)."
-                f"{cap_note}"
+                f"{note}{cap_note}"
             ),
+            collection_imported_at=imported_at,
         )
 
+    counts = (
+        owned_counts_on_connection(conn, (hit.oracle_id for hit in hits))
+        if state is not None
+        else {}
+    )
     cards = [
         SemanticCardHit(
             card=CardSummary.model_validate(
@@ -281,6 +334,7 @@ def semantic_search_cards(
                 }
             ),
             distance=hit.distance,
+            owned_count=counts.get(hit.oracle_id) if state is not None else None,
         )
         for hit in hits
     ]
@@ -291,6 +345,8 @@ def semantic_search_cards(
         total_count=len(cards),
         query=query,
         message=(
-            f"Found {len(cards)} cards semantically matching the query (nearest first).{cap_note}"
+            f"Found {len(cards)} cards semantically matching the query (nearest first)."
+            f"{note}{cap_note}"
         ),
+        collection_imported_at=imported_at,
     )

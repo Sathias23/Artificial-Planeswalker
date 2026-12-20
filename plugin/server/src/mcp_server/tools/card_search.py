@@ -8,18 +8,29 @@ parameters; no search context is retained between calls. Ports the filter set an
 the four ``color_mode`` semantics from the original PydanticAI agent's card-search tool while
 dropping all presentation/session concerns (HTML, RunContext, session cursors,
 the ``max_results`` alias).
+
+With ``include_owned`` or ``owned_only`` the search also reads the imported collection: each card
+carries its owned count and the answer the collection's import time, and ``owned_only`` keeps the
+query to owned cards. Both fields are left out of the serialized answer whenever they are unset, so
+a search that asks for neither answers with exactly the keys it always had (INV-3).
 """
 
 import math
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.data.database import is_database_initialized
 from src.data.repositories.card import CardRepository
+from src.data.repositories.collection import CollectionRepository
 from src.data.schemas.card import CardSummary
-from src.mcp_server.tools.messages import DATABASE_NOT_INITIALIZED_MESSAGE
+from src.mcp_server.tools.messages import (
+    COLLECTION_NOT_IMPORTED_MESSAGE,
+    DATABASE_NOT_INITIALIZED_MESSAGE,
+    owned_note,
+)
 
 # Validation vocabularies. Colors are the WUBRG codes as stored on cards;
 # rarity/games are matched case-insensitively against these canonical values.
@@ -31,32 +42,56 @@ _VALID_GAMES = frozenset({"paper", "arena", "mtgo"})
 _MAX_PAGE_SIZE = 50
 
 
+class SearchCardSummary(CardSummary):
+    """A search result's card summary, with the owned count when the search read the collection.
+
+    Attributes:
+        owned_count: With ``include_owned`` or ``owned_only``, how many copies of the card the
+            imported collection holds (0 when it holds none); otherwise absent from the serialized
+            answer. A subclass rather than a ``CardSummary`` field, so the companion's card
+            schemas (``CardSummary`` inside ``DeckCardSummary``) gain nothing.
+    """
+
+    owned_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class CardSearchResult(BaseModel):
     """Structured result of an advanced card search.
 
     Attributes:
         status: ``ok`` (``cards`` populated), ``empty`` (a valid query with no
             matches), ``invalid`` (a filter value failed validation),
-            ``database_not_initialized`` (no card data yet — run ``initialize_database``), or
+            ``database_not_initialized`` (no card data yet — run ``initialize_database``),
+            ``collection_not_imported`` (asked for ``include_owned`` or ``owned_only`` with no
+            collection imported — run ``import_collection``; no cards), or
             ``error`` (the card database could not be read — corrupt, unreadable or locked;
             ``message`` names the cause. Answered by the tool edge in ``tools/failures.py``).
         cards: The matching cards on this page as lightweight ``CardSummary``
-            rows (empty unless ``status == "ok"``).
+            rows (empty unless ``status == "ok"``), each with ``owned_count`` when the search
+            read the collection.
         total_count: Total number of matches across all pages.
         page: The 1-based page number reflected back to the caller.
         page_size: The effective page size (``search_advanced`` caps it at 50).
         total_pages: Total number of pages for the query.
         message: Human-facing summary — reports the bound and how to page, an
             adjust-your-filters hint when empty, or the bad value when invalid.
+        collection_imported_at: When the search read the collection (``ok`` or ``empty`` with
+            ``include_owned`` or ``owned_only``), when that collection was imported (UTC);
+            otherwise absent.
     """
 
-    status: Literal["ok", "empty", "invalid", "database_not_initialized", "error"]
-    cards: list[CardSummary] = []
+    status: Literal[
+        "ok", "empty", "invalid", "database_not_initialized", "collection_not_imported", "error"
+    ]
+    cards: list[SearchCardSummary] = []
     total_count: int = 0
     page: int = 1
     page_size: int = 20
     total_pages: int = 0
     message: str
+    collection_imported_at: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 def mana_bounds_error(mana_value_min: float | None, mana_value_max: float | None) -> str | None:
@@ -146,6 +181,8 @@ async def search_cards(
     games: list[str] | None = None,
     page: int = 1,
     page_size: int = 20,
+    include_owned: bool = False,
+    owned_only: bool = False,
 ) -> CardSearchResult:
     """Search cards by relational filters and return a structured, paginated result.
 
@@ -168,11 +205,15 @@ async def search_cards(
         games: Optional platforms to filter by (``paper``/``arena``/``mtgo``).
         page: 1-based page number.
         page_size: Items per page (default 20, capped at 50 by the repository).
+        include_owned: Also answer each card's owned count and the collection's import time.
+        owned_only: Keep the search to cards the imported collection holds (the totals count
+            owned cards only); also answers the counts, whatever ``include_owned`` says.
 
     Returns:
         A ``CardSearchResult`` with ``status`` of ``ok`` / ``empty`` / ``invalid`` /
         ``database_not_initialized`` (the card database hasn't been set up — run
-        ``initialize_database``).
+        ``initialize_database``) / ``collection_not_imported`` (counts or the owned-only filter
+        were asked and no collection is imported).
     """
     # Normalize degenerate inputs: empty rarity list would produce or_() with no args in the repo
     # (SQLAlchemy renders it as a false clause, silently filtering every row). Empty/whitespace
@@ -202,6 +243,18 @@ async def search_cards(
             message=DATABASE_NOT_INITIALIZED_MESSAGE,
         )
 
+    collection = CollectionRepository(session)
+    state = await collection.get_collection_state() if include_owned or owned_only else None
+    if (include_owned or owned_only) and state is None:
+        return CardSearchResult(
+            status="collection_not_imported",
+            page=page,
+            page_size=page_size,
+            message=COLLECTION_NOT_IMPORTED_MESSAGE,
+        )
+    note = owned_note(state.imported_at, owned_only) if state is not None else ""
+    imported_at = state.imported_at if state is not None else None
+
     repo = CardRepository(session)
     result = await repo.search_advanced(
         colors=colors,
@@ -216,6 +269,7 @@ async def search_cards(
         format_filter=format,
         games=games,
         color_mode=color_mode,
+        owned_only=owned_only,
     )
 
     if not result.items:
@@ -228,10 +282,16 @@ async def search_cards(
             message=(
                 "No cards matched the given filters. Try relaxing or adjusting them "
                 "(e.g. widen the mana range, drop a color, or remove the format filter)."
+                f"{note}"
             ),
+            collection_imported_at=imported_at,
         )
 
-    cards = [CardSummary.model_validate(card) for card in result.items]
+    cards = [SearchCardSummary.model_validate(card) for card in result.items]
+    if state is not None:
+        counts = await collection.get_owned_counts(card.oracle_id for card in result.items)
+        for summary, card in zip(cards, result.items, strict=True):
+            summary.owned_count = counts[card.oracle_id]
     start = (result.page - 1) * result.page_size + 1
     end = start + len(cards) - 1
     message = (
@@ -240,6 +300,7 @@ async def search_cards(
     )
     if result.page < result.total_pages:
         message += f" Call again with page={result.page + 1} for more."
+    message += note
 
     return CardSearchResult(
         status="ok",
@@ -249,4 +310,5 @@ async def search_cards(
         page_size=result.page_size,
         total_pages=result.total_pages,
         message=message,
+        collection_imported_at=imported_at,
     )

@@ -727,6 +727,7 @@ _REPO_READ_METHODS = frozenset(
         # CollectionRepository
         "get_collection_state",
         "get_owned_count",
+        "get_owned_counts",
     }
 )
 

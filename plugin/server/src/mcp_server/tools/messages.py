@@ -5,9 +5,11 @@ message stays consistent and — crucially — names the in-client **tool** to r
 terminal command. A packaged plugin / Claude Desktop user has no shell to run
 ``scripts/build_card_embeddings.py``; they ask the assistant to call the tool. The ``ambiguous``
 wording ``lookup_card_by_name`` and ``find_similar_cards`` share lives here for the same reason, as
-does the note both semantic tools append when a filtered search stopped at the widest window.
+does the note both semantic tools append when a filtered search stopped at the widest window, and
+the note the three searches append when they read the imported collection.
 """
 
+from datetime import datetime
 from typing import Any
 
 from src.data.repositories.card import MAX_NAME_MATCHES, NameResolution
@@ -29,8 +31,9 @@ INDEX_NOT_BUILT_MESSAGE = (
     "Then retry this."
 )
 
-#: Surfaced by a tool asked for owned counts (``include_owned``) when no collection of owned cards
-#: has been imported. Names the ``import_collection`` tool and the two columns its file needs.
+#: Surfaced by a tool asked for owned counts (``include_owned``, or a search's ``owned_only``) when
+#: no collection of owned cards has been imported. Names the ``import_collection`` tool and the two
+#: columns its file needs.
 COLLECTION_NOT_IMPORTED_MESSAGE = (
     "No collection of owned cards has been imported yet. Ask me to run the `import_collection` "
     "tool with the path to a CSV file of your cards that has a `Count` and a `Name` column. Then "
@@ -85,3 +88,25 @@ def semantic_cap_note(matched: int) -> str:
         f" {count} of the nearest {MAX_OVER_FETCH_K:,} cards matched the filters; "
         "`search_cards` filters the whole database, so use it for the full filtered set."
     )
+
+
+def owned_note(imported_at: datetime, owned_only: bool) -> str:
+    """The sentence a search appends when it read the imported collection.
+
+    Goes before :func:`semantic_cap_note` when both apply, so the cap note still ends the message.
+
+    Args:
+        imported_at: When the collection the counts came from was imported (aware UTC).
+        owned_only: Whether the search kept to owned cards; the sentence then says the filter was
+            on, so an ``empty`` answer is not read as "no such card exists".
+
+    Returns:
+        One sentence with a leading space, ready to append.
+    """
+    stamp = imported_at.isoformat()
+    if owned_only:
+        return (
+            " The owned-only filter was on: only cards in the collection imported at "
+            f"{stamp} were searched."
+        )
+    return f" Owned counts are from the collection imported at {stamp}."
