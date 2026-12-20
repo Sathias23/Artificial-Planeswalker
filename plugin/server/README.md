@@ -57,17 +57,17 @@ releases.
 
 ### Your collection
 
-Tell the agent which cards you own and it can say how many copies of a card you have. Ask it to
-run **`import_collection`** with the path to a CSV file on your machine. The file's header row
-needs a `Count` column and a `Name` column, in any order and any letter case; every other column
-is ignored, so a Moxfield collection export imports as it is. The file must be UTF-8 (with or
-without a byte-order mark) and at most 10 MB.
+Tell the agent which cards you own and it can say how many copies of a card you have. Ask it to run
+**`import_collection`** with the full path to a CSV file on your machine. The file's header row
+needs a `Count` column and a `Name` column, in any order and any letter case; every other column is
+ignored, so a Moxfield collection export imports as it is. The file must be UTF-8 (with or without a
+byte-order mark) and at most 10 MB.
 
 - Each name is matched the way `lookup_card_by_name` matches one, and rows that name the same
   card (two printings, say) are added together into one count.
 - A row is skipped, and the rest still import, when its name is blank, names no card, matches
-  several cards, or its count is not a whole number of 1 or more. The answer lists the first 50
-  skipped rows with their row number and reason, and counts the rest.
+  several cards, or its count is not a whole number of 1 or more (or is too large to store). The
+  answer lists the first 50 skipped rows with their row number and reason, and counts the rest.
 - Each import **replaces** the stored collection, so import your whole collection each time. A file
   whose rows are all skipped, or that has no rows, stores nothing and keeps the collection you
   had.

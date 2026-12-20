@@ -231,11 +231,54 @@ async def test_a_blank_line_shifts_no_row_number(
 
 
 @pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        pytest.param(
+            "Count,Set,Name\n3\n1,LEA,Lightning Bolt\n", "blank_name", id="ends-before-name"
+        ),
+        pytest.param(
+            "Name,Set,Count\nCounterspell\nLightning Bolt,LEA,1\n",
+            "bad_count",
+            id="ends-before-count",
+        ),
+    ],
+)
+async def test_a_row_that_ends_before_its_column_is_skipped_and_the_rest_stored(
+    seeded_card_db, card_db_path: Path, tmp_path: Path, text: str, reason: str
+) -> None:
+    answer = await _import(seeded_card_db, _write(tmp_path, "short.csv", text))
+
+    assert answer["status"] == "ok"
+    assert [(row["row"], row["reason"]) for row in answer["skipped"]] == [(2, reason)]
+    assert _owned(card_db_path) == {"oracle-lightning-bolt": 1}
+
+
+@pytest.mark.parametrize(
+    ("count", "stored"),
+    [
+        pytest.param("007", 7, id="two-leading-zeros"),
+        pytest.param("0" * 5000 + "1", 1, id="zeros-past-pythons-int-digit-limit"),
+    ],
+)
+async def test_a_count_with_leading_zeros_is_stored_as_its_value(
+    seeded_card_db, card_db_path: Path, tmp_path: Path, count: str, stored: int
+) -> None:
+    path = _write(tmp_path, "zeros.csv", f"Count,Name\n{count},Counterspell\n")
+
+    answer = await _import(seeded_card_db, path)
+
+    assert answer["status"] == "ok"
+    assert answer["skipped"] == []
+    assert _owned(card_db_path) == {"oracle-counterspell": stored}
+
+
+@pytest.mark.parametrize(
     "count",
     [
         pytest.param(str(2**63), id="past-sqlite-integer"),
         pytest.param("1" * 20, id="twenty-digits"),
         pytest.param("9" * 5000, id="past-pythons-int-digit-limit"),
+        pytest.param("0" * 5000 + str(2**63), id="zero-padded-past-sqlite-integer"),
         pytest.param("٣", id="non-ascii-digit"),
     ],
 )
@@ -353,10 +396,12 @@ def _rejected_file(tmp_path: Path, case: str) -> str:
     if case == "not_utf8":
         return _write(tmp_path, "latin.csv", f"Count,Name\n{row}1,Jötun Grunt\n", encoding="cp1252")
     if case == "too_large":
+        # Just over 10,000,000 bytes and under 10 MiB: the limit is decimal megabytes.
         path = tmp_path / "huge.csv"
-        filler = "1,Lightning Bolt\n" * (10 * 1024 * 1024 // 16 + 1)
-        path.write_bytes(f"Count,Name\n{row}{filler}".encode())
-        assert path.stat().st_size > 10 * 1024 * 1024
+        head = f"Count,Name\n{row}"
+        padding = 10_000_001 - len(head)
+        path.write_bytes(f"{head}1,{'x' * (padding - 3)}\n".encode())
+        assert 10_000_000 < path.stat().st_size < 10 * 1024 * 1024
         return str(path)
     if case == "field_too_long":
         return _write(tmp_path, "field.csv", f"Count,Name\n{row}1,{'x' * 200_000}\n")
@@ -370,6 +415,8 @@ def _rejected_file(tmp_path: Path, case: str) -> str:
         return _write(tmp_path, "noname.csv", f"Count,Card Name\n{row}")
     if case == "empty_file":
         return _write(tmp_path, "empty.csv", "")
+    if case == "semicolons":
+        return _write(tmp_path, "semi.csv", f"Count;Name\n1;{_SENTINEL}\n")
     raise AssertionError(case)
 
 
@@ -387,6 +434,7 @@ def _rejected_file(tmp_path: Path, case: str) -> str:
         pytest.param("tradelist_only", "bad_header", id="tradelist-count-only"),
         pytest.param("no_name_column", "bad_header", id="no-name-column"),
         pytest.param("empty_file", "bad_header", id="empty-file"),
+        pytest.param("semicolons", "bad_header", id="semicolon-separated"),
     ],
 )
 async def test_a_rejected_file_names_its_check_stores_nothing_and_echoes_nothing(
@@ -400,11 +448,29 @@ async def test_a_rejected_file_names_its_check_stores_nothing_and_echoes_nothing
     assert answer["status"] == "rejected"
     assert answer["rejected_check"] == check
     assert answer["rows_read"] == 0 and answer["skipped"] == []
+    if check == "bad_header":
+        assert "comma-separated" in answer["message"]
+    if check == "missing":
+        assert "full path" in answer["message"]
     wire = json.dumps(answer)
     assert _SENTINEL not in wire and "Jötun" not in wire and "xxxxxxxx" not in wire
     assert "0xf6" not in wire.lower() and "\\xf6" not in wire.lower(), "no decoder text"
     assert _owned(card_db_path) == _BASE
     assert _meta(card_db_path) == meta
+
+
+async def test_a_path_starting_with_a_tilde_is_read_from_the_home_folder(
+    seeded_card_db, card_db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ``HOME`` on POSIX, ``USERPROFILE`` on Windows.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    _write(tmp_path, "home.csv", "Count,Name\n2,Counterspell\n")
+
+    answer = await _import(seeded_card_db, "~/home.csv")
+
+    assert answer["status"] == "ok"
+    assert _owned(card_db_path) == {"oracle-counterspell": 2}
 
 
 # --- a failed write, an empty card database, an older database --------------------------------
@@ -430,6 +496,8 @@ async def test_a_write_that_fails_partway_leaves_the_old_collection(
 
     assert answer["status"] == "error"
     assert "unchanged" in answer["message"]
+    assert "planted failure" in answer["message"], "the database's own reason"
+    assert "INSERT" not in answer["message"], "no SQL statement echoed"
     assert _owned(card_db_path) == _BASE
     assert _meta(card_db_path) == meta
 

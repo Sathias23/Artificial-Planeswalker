@@ -95,7 +95,7 @@ context:
 - [x] `src/data/models/collection.py` -- `OwnedCardModel` (`owned_cards`: `oracle_id` String PK, `quantity` Integer NOT NULL, CHECK `quantity >= 1`) and `CollectionMetaModel` (`collection_meta`: `id` pinned 1 by CHECK, `imported_at` DateTime, `cards` Integer, `copies` Integer); `COLLECTION_TABLES` tuple. Register both in `src/data/database.py` with `# noqa: F401`.
 - [x] `src/data/schemas/collection.py` -- `CollectionState` (imported_at aware UTC, naive coerced to UTC; cards; copies).
 - [x] `src/data/repositories/collection.py` -- `CollectionRepository`: `ensure_collection_tables()` (create_all on `COLLECTION_TABLES`, checkfirst); `replace_collection(counts, imported_at) -> CollectionState` (ensure tables, delete all, bulk insert, replace meta row, commit; rollback and re-raise on `IntegrityError`/`DatabaseError`); `get_collection_state() -> CollectionState | None` (None when the meta table is absent or empty, via `sqlite_master` probe); `get_owned_count(oracle_id) -> int` (0 when absent). Export from `__init__.py`.
-- [x] `src/mcp_server/tools/collection_import.py` -- `import_collection(session, path)` and `CollectionImportResult`. Order: database check; file checks (blank/missing path → `missing`; stat size >10 MiB → `too_large`; OSError/ValueError → `unreadable`; decode `utf-8-sig` failure → `not_utf8`; `csv.Error` → `unreadable`; header → `bad_header`); rows; resolve (cached per stripped name); `nothing_stored` or replace. Statuses `ok`, `nothing_stored`, `rejected`, `database_not_initialized`, `error`.
+- [x] `src/mcp_server/tools/collection_import.py` -- `import_collection(session, path)` and `CollectionImportResult`. Order: database check; file checks (blank/missing path → `missing`; stat size >10,000,000 bytes (10 MB; 10 MiB before review F7) → `too_large`; OSError/ValueError → `unreadable`; decode `utf-8-sig` failure → `not_utf8`; `csv.Error` → `unreadable`; header → `bad_header`); rows; resolve (cached per stripped name); `nothing_stored` or replace. Statuses `ok`, `nothing_stored`, `rejected`, `database_not_initialized`, `error`.
 - [x] `src/mcp_server/tools/card_lookup.py` + `messages.py` -- `include_owned` param; `collection_not_imported` status; `owned_count` and `collection_imported_at` fields excluded from serialization when None.
 - [x] `src/mcp_server/server.py` -- register `import_collection(path)` (LLM-facing docstring: columns, rules, statuses; no game-client text) and the lookup option.
 - [x] `scripts/migrate_add_owned_cards.py` -- async `migrate()` over `create_engine()` calling `ensure_collection_tables`; idempotent; logging configured only under `__main__`.
@@ -152,7 +152,7 @@ context:
 
 **Row numbers** count CSV records with the header as row 1, so the first data row is row 2, as in a spreadsheet. A wholly empty record is not a row and is not counted. (Built as: numbered by position among all records, blank ones included; see Plan Change Log.)
 
-**Count parsing:** strip, then `^\d+$`, then at most 19 digits and ≤ 2^63−1, then ≥ 1. The digit bound is SQLite's INTEGER range: a longer count could not be stored, and Python refuses `int()` on more than 4,300 digits. It is a storage limit, not a cap on counts. A row whose addition would push a card's sum past 2^63−1 is skipped as `bad_count`.
+**Count parsing:** strip, then `^\d+$`, then strip leading zeros, then at most 19 digits and ≤ 2^63−1, then ≥ 1. The digit bound is SQLite's INTEGER range: a longer count could not be stored. Leading zeros are stripped before both the bound and `int()`, because Python counts them toward its 4,300-digit limit on `int()` of a string; measuring the stripped string but converting the unstripped one let a zero-padded count crash the import (review F1). It is a storage limit, not a cap on counts. A row whose addition would push a card's sum past 2^63−1 is skipped as `bad_count`.
 
 **No echo:** rejection messages are fixed strings. They never carry exception text, because `UnicodeDecodeError` quotes the offending bytes.
 
@@ -166,3 +166,55 @@ context:
 - `uv run pytest tests/integration/mcp_server/test_import_collection_tool.py tests/integration/data/test_scryfall_import_e2e.py tests/integration/test_migrations.py tests/integration/mcp_server/test_infrastructure_failures.py tests/integration/test_mcp_tools.py tests/integration/test_build_plugin.py tests/integration/mcp_server/test_card_lookup_tool.py tests/unit/companion/test_import_boundary.py` -- expected: all pass
 - `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src/`, `uv run mypy src/ --platform win32`, `uv run pytest -m "not integration"` -- expected: clean
 - `uv run python -m scripts.probe_harness --expect-red '<companion write-guard node id>'` with a planted `replace_collection` call -- expected: red proof line; revert checked with `git diff --exit-code`
+
+## Code Review
+
+### 2026-12-20
+
+**Code review complete.** 1 `decision-needed`, 8 `patch`, 2 `defer`, 17 rejected. Lenses: blind-hunter, edge-case-hunter, verification-gap, intent-alignment (all ran; the generated `plugin/` mirror was left out of the reviewed diff).
+
+- [x] [Review][Decision] The coach is never told to use owned counts — the four skills name `import_collection` and `include_owned` but no workflow step tells the coach to use them when the user asks about cards they own. Options: (a) add one workflow line to `magic-deckbuilding` now; (b) leave usage guidance to story 3. Recommended: (a) — one line makes this story useful on its own, and story 3 extends it. Brad chose (a), 2026-12-20; applied.
+- [x] [Review][Patch] A count padded with leading zeros past 4,300 digits gets past the 19-digit bound and `int()` fails the whole import; also correct this plan's claim about the bound [src/mcp_server/tools/collection_import.py:_parse_count]
+- [x] [Review][Patch] No test covers a row too short to reach its `Name` or `Count` column [src/mcp_server/tools/collection_import.py:_cell]
+- [x] [Review][Patch] No test pins that a failed write names the database's reason without echoing the SQL [tests/integration/mcp_server/test_import_collection_tool.py:test_a_write_that_fails_partway_leaves_the_old_collection]
+- [x] [Review][Patch] `~` and relative paths answer `missing` with no hint to give the full path [src/mcp_server/tools/collection_import.py:_read_text]
+- [x] [Review][Patch] The size limit is 10 MiB, but the requirement and all user text say 10 MB [src/mcp_server/tools/collection_import.py:MAX_FILE_BYTES]
+- [x] [Review][Patch] `bad_header` doesn't say the file must be comma-separated [src/mcp_server/tools/collection_import.py]
+- [x] [Review][Patch] User-facing `bad_count` descriptions leave out "too large to store" [src/data/schemas/collection.py, src/mcp_server/server.py, README.md, the four skills]
+- [x] [Review][Patch] The CHANGELOG doesn't mention the raised pydantic minimum (2.12) [CHANGELOG.md]
+- [x] [Review][Defer] Import speed at a realistic collection size is unmeasured [src/mcp_server/tools/collection_import.py] — deferred: maybe-false; if true, medium (a client timeout on a large collection). Settle by timing a made-up 5,000-name import.
+- [x] [Review][Defer] The skills' lookup row omits `database_not_initialized` [.claude/skills/*/SKILL.md] — deferred: pre-existing.
+
+
+Probe proofs for the patches (`uv run python -m scripts.probe_harness --expect-red '<node id>'`, tree staged, each plant reverted and checked with `git diff --exit-code`; harness exit 0 each time):
+
+- F1, `_parse_count` measuring the stripped digits but converting the unstripped ones:
+  `full suite (-m 'not integration'): 4049 collected, 2 failed, 0 errored, exit 1`
+  RED `tests/integration/mcp_server/test_import_collection_tool.py::test_a_count_with_leading_zeros_is_stored_as_its_value[zeros-past-pythons-int-digit-limit]`, `tests/integration/mcp_server/test_import_collection_tool.py::test_a_count_sqlite_cannot_store_is_a_bad_count[zero-padded-past-sqlite-integer]`
+- F2, `_cell` indexing without the length check:
+  `full suite (-m 'not integration'): 4049 collected, 2 failed, 0 errored, exit 1`
+  RED `tests/integration/mcp_server/test_import_collection_tool.py::test_a_row_that_ends_before_its_column_is_skipped_and_the_rest_stored[ends-before-name]`, `[ends-before-count]`
+- F4, `Path(path)` without `expanduser()`:
+  `full suite (-m 'not integration'): 4049 collected, 1 failed, 0 errored, exit 1`
+  RED `tests/integration/mcp_server/test_import_collection_tool.py::test_a_path_starting_with_a_tilde_is_read_from_the_home_folder`
+- F7, `MAX_FILE_BYTES` back at 10 MiB:
+  `full suite (-m 'not integration'): 4049 collected, 1 failed, 0 errored, exit 1`
+  RED `tests/integration/mcp_server/test_import_collection_tool.py::test_a_rejected_file_names_its_check_stores_nothing_and_echoes_nothing[over-10-mb]`
+
+Rejected:
+- Partial-name matches stored as that card (two lenses): settled by Brad's 2026-12-19 decision.
+- The replace answer gives no sign of what it overwrote: a new feature, beyond intent.
+- More `include_owned` test cases (not-found, format-hidden, blank name): no defect.
+- Placeholder zeros in rejected answers: low; the fix adds complexity.
+- An import landing between the lookup's two reads: low; the fix adds complexity.
+- A path swapped for a pipe between the check and the read: low; the fix adds complexity and it doesn't apply on Windows.
+- Counts over 2^63-1 skipped: a storage limit, already recorded in this plan.
+- Owned count on the answer rather than the card: false; the ambiguous test pins the answer's keys.
+- An empty file rejected rather than "nothing stored": a defensible reading.
+- Refresh tested through the importer: the same path the refresh tool runs.
+- Old-database and migration tests simulate the old schema: equivalent to a real pre-epic database.
+- INV-3 pinned only for a found card: existing tests cover the other answers.
+- Old-database write-failure path untested: low; leftover empty tables are invisible to readers.
+- No permission-denied file test: low; hard to set up on Windows.
+- `import_collection` rows in format-legality and mana-curve-analysis: false; E14-REQ-18 asks for them.
+- Header case-folding and the resolver cache key: no defect.

@@ -8,10 +8,11 @@ and surrounding spaces, in either order, other columns ignored). A file that fai
 ``rejected``: the answer names the check and quotes none of the file, and nothing is stored.
 
 Each data row is then read for its name and count alone. A row is skipped, never fatal, for a
-blank name, a count that is not a whole number of 1 or more, a name no card has, or a name several
-cards share; the answer lists at most :data:`MAX_LISTED_SKIPS` skipped rows (each name cut to
-:data:`MAX_LISTED_NAME`) and counts the rest. Names resolve through the shared resolver with no
-format or games filter, and rows naming one card are summed into one count per Oracle id.
+blank name, a count that is not a whole number of 1 or more (or too large to store), a name no
+card has, or a name several cards share; the answer lists at most :data:`MAX_LISTED_SKIPS`
+skipped rows (each name cut to :data:`MAX_LISTED_NAME`) and counts the rest. Names resolve
+through the shared resolver with no format or games filter, and rows naming one card are summed
+into one count per Oracle id.
 
 A file with no rows, or whose every row was skipped, stores nothing and keeps the old collection
 (``nothing_stored``). Otherwise the whole stored collection is replaced in one transaction; a write
@@ -23,7 +24,7 @@ header as row 1 and its first data row as row 2, as in a spreadsheet. A wholly e
 field blank) is not a row: it keeps its number, so the rows after it keep theirs, but it is never
 counted in ``rows_read`` nor listed. The header is the first record that is not wholly empty.
 
-**Counts** are ASCII digits only, at most 19 significant digits and at most 2^63-1: SQLite's
+**Counts** are ASCII digits only (leading zeros allowed), at most 2^63-1: SQLite's
 INTEGER range, a storage limit rather than a cap on counts. A row whose count would push the
 collection's total copies past that range is skipped as ``bad_count`` too.
 """
@@ -55,8 +56,8 @@ logger = logging.getLogger(__name__)
 type SkipReason = Literal["blank_name", "unknown_card", "several_cards", "bad_count"]
 type RejectedCheck = Literal["missing", "too_large", "unreadable", "not_utf8", "bad_header"]
 
-#: The largest file the import reads: 10 MB.
-MAX_FILE_BYTES: Final = 10 * 1024 * 1024
+#: The largest file the import reads: 10 MB (decimal, as every answer and doc says it).
+MAX_FILE_BYTES: Final = 10_000_000
 #: The most skipped rows an answer lists; the rest are counted in ``skipped_unlisted``.
 MAX_LISTED_SKIPS: Final = 50
 #: A listed skipped row's name is cut to this many characters.
@@ -74,13 +75,13 @@ _STORE_UNCHANGED = "The stored collection is unchanged."
 #: Fixed rejection copy. Never built from the file or from an exception's text: a
 #: ``UnicodeDecodeError`` quotes the offending bytes.
 _REJECTION_MESSAGES: Final[dict[RejectedCheck, str]] = {
-    "missing": "No file was found at the path given. Check the path and retry.",
+    "missing": "No file was found at the path given. Give the file's full path and retry.",
     "too_large": "The file is larger than the 10 MB the import reads.",
     "unreadable": "The file could not be read as a CSV file.",
     "not_utf8": "The file is not UTF-8 text. Save it as UTF-8 CSV and retry.",
     "bad_header": (
-        "The file's first row must name one `Count` column and one `Name` column (in any order, "
-        "any letter case); other columns are ignored."
+        "The file must be comma-separated, and its first row must name one `Count` column and "
+        "one `Name` column (in any order, any letter case); other columns are ignored."
     ),
 }
 
@@ -93,7 +94,7 @@ class SkippedRow(BaseModel):
         name: The row's name as written (surrounding spaces removed), cut to 100 characters.
         reason: ``blank_name``, ``unknown_card`` (no card has the name), ``several_cards`` (the
             name matches more than one card; write it in full) or ``bad_count`` (not a whole
-            number of 1 or more).
+            number of 1 or more, or too large to store).
     """
 
     row: int
@@ -168,7 +169,7 @@ def _read_text(path: str) -> str | _Rejection:
     if not path:
         return _Rejection("missing")
     try:
-        file_path = Path(path)
+        file_path = Path(path).expanduser()
         if not file_path.exists():
             return _Rejection("missing")
         # A directory, FIFO or device (``/dev/stdin`` is the stdio JSON-RPC pipe) would fail or
@@ -180,6 +181,9 @@ def _read_text(path: str) -> str | _Rejection:
         with file_path.open("rb") as handle:
             # One byte past the cap: a file that grew after the size check still fails it.
             raw = handle.read(MAX_FILE_BYTES + 1)
+    except RuntimeError:
+        # ``expanduser`` found no home folder for a ``~`` path.
+        return _Rejection("missing")
     except (OSError, ValueError):
         return _Rejection("unreadable")
     if len(raw) > MAX_FILE_BYTES:
@@ -239,7 +243,10 @@ def _parse_count(text: str) -> int | None:
     digits = text.strip()
     if _COUNT_RE.fullmatch(digits) is None:
         return None
-    if len(digits.lstrip("0")) > _MAX_COUNT_DIGITS:
+    # Leading zeros go before both the length check and ``int``: ``int`` counts them toward
+    # Python's 4,300-digit limit for converting a string, and raises past it.
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > _MAX_COUNT_DIGITS:
         return None
     count = int(digits)
     if count < 1 or count > _MAX_STORED_INT:

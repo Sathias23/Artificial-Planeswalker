@@ -280,7 +280,8 @@ def build_server(
     async def import_collection(path: str) -> CollectionImportResult:
         """Replace the operator's stored collection of owned cards with a CSV file's cards.
 
-        Reads the CSV file at ``path`` on this machine. Its first row is a header that
+        Reads the comma-separated (CSV) file at ``path`` on this machine; give the
+        file's full path (a leading ``~`` is expanded). Its first row is a header that
         must name one ``Count`` column and one ``Name`` column, in any order and any
         letter case; every other column is ignored. The file must be UTF-8 (a
         byte-order mark is fine) and at most 10 MB. Each row's name resolves the way
@@ -288,7 +289,8 @@ def build_server(
         naming the same card are summed into one owned count. A row is skipped, and the
         others still import, when its name is blank (``blank_name``), names no card
         (``unknown_card``) or matches several cards (``several_cards`` — write the name
-        in full), or its count is not a whole number of 1 or more (``bad_count``). The
+        in full), or its count is not a whole number of 1 or more or is too large to
+        store (``bad_count``). The
         answer lists the first 50 skipped rows (row number, the header being row 1;
         the name, cut to 100 characters; the reason) and counts the rest in
         ``skipped_unlisted``.

@@ -123,6 +123,11 @@ the intent:
 
 **Over-fetch deliberately**, then apply the intersection filter yourself — see the next section.
 
+**Cards the user owns.** When the user asks about cards they own, or wants advice from their
+collection, call `mcp__artificial-planeswalker__lookup_card_by_name` with `include_owned` set on a
+candidate and read its `owned_count`. If it answers `collection_not_imported`, offer to run
+`mcp__artificial-planeswalker__import_collection` on a CSV file the user names.
+
 ### Step 3 — Suggest (ranked swaps, each with a reason)
 
 Produce **ranked** suggestions, best first. Each is a **cut → add pair** (or a pure add/cut when
@@ -208,7 +213,7 @@ Each returns a `status` plus a payload — branch on `status`, never assume `ok`
 | `find_similar_cards` | `card_name?` \| `card_id?`, `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `mana_value_min/max?`, `format?`, `games?`, `limit` (default 10, **max 50**) | `ok` (`cards[]` + resolved `seed`) · `empty` · `not_found` · `ambiguous` (`matches`) · `invalid` · `index_unavailable` · `error` |
 | `search_cards` | `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `types?`, `keywords?`, `oracle_text?`, `mana_value_min/max?`, `rarity?`, `format?`, `games?`, `page`, `page_size` (**silently capped at 50, not rejected**) | `ok` (`cards[]` + pagination) · `empty` · `invalid` · `error` |
 | `lookup_card_by_name` | `card_name`, `format?`, `games?`, `include_owned?` (the found card's owned count from the imported collection: `owned_count`, 0 if unowned, plus `collection_imported_at`; `ambiguous` candidates carry none) | **`found`** (`card`) · `ambiguous` (`matches`) · `not_found` · `collection_not_imported` (`include_owned` with nothing imported — run `import_collection`; no card) · `error` — success is **`found`**, not `ok` |
-| `import_collection` | `path` (a CSV file on this machine whose header names a `Count` and a `Name` column, any order/case; other columns ignored; UTF-8, ≤10 MB) | `ok` (`rows_read`, `cards_stored`, `copies_stored`, `rows_skipped`, `imported_at`; **replaces** the whole stored collection) · `nothing_stored` (no rows, or every row skipped — old collection kept) · `rejected` (`rejected_check`: `missing`/`too_large`/`unreadable`/`not_utf8`/`bad_header`) · `database_not_initialized` · `error` — skipped rows listed (first 50) with `row`, `name`, `reason` (`blank_name`/`unknown_card`/`several_cards`/`bad_count`) |
+| `import_collection` | `path` (the full path to a comma-separated CSV file on this machine whose header names a `Count` and a `Name` column, any order/case; other columns ignored; UTF-8, ≤10 MB) | `ok` (`rows_read`, `cards_stored`, `copies_stored`, `rows_skipped`, `imported_at`; **replaces** the whole stored collection) · `nothing_stored` (no rows, or every row skipped — old collection kept) · `rejected` (`rejected_check`: `missing`/`too_large`/`unreadable`/`not_utf8`/`bad_header`) · `database_not_initialized` · `error` — skipped rows listed (first 50) with `row`, `name`, `reason` (`blank_name`/`unknown_card`/`several_cards`/`bad_count` — a count not a whole number ≥ 1, or too large to store) |
 | `add_card_to_deck` | `deck_id`, `card_id?` \| `name?`, `quantity=1`, `sideboard=False` | `ok` · `exists` · `deck_not_found` · `card_not_found` · `ambiguous` · `invalid` · `error` |
 | `set_card_quantity` | `deck_id`, `quantity` (**required**; 0–250; **absolute**, `0` removes), `card_id?` \| `name?`, `sideboard=False` | `ok` (`quantity` stored) · `unchanged` · `deck_not_found` · `card_not_found` (also: card not in that board — it never adds) · `ambiguous` · `invalid` · `error` |
 | `remove_card_from_deck` | `deck_id`, `card_id?` \| `name?`, `sideboard=False` | `ok` · `not_in_deck` · `deck_not_found` · `card_not_found` · `ambiguous` · `invalid` · `error` |
