@@ -211,9 +211,11 @@ def _parse(text: str) -> list[_Row] | _Rejection:
     """Parse the CSV text into its data rows, or name the check it failed."""
     try:
         # Numbered among all records, blank ones included, so a blank line shifts no row number.
+        # Strict, so an unclosed quote is rejected instead of swallowing every row after it.
+        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
         records = [
             (number, record)
-            for number, record in enumerate(csv.reader(io.StringIO(text, newline="")), start=1)
+            for number, record in enumerate(reader, start=1)
             if any(cell.strip() for cell in record)
         ]
     except csv.Error:

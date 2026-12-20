@@ -218,3 +218,8 @@ Rejected:
 - No permission-denied file test: low; hard to set up on Windows.
 - `import_collection` rows in format-legality and mana-curve-analysis: false; E14-REQ-18 asks for them.
 - Header case-folding and the resolver cache key: no defect.
+
+### 2026-12-20 — Greptile review 1 (PR #153, 4/5)
+
+- [x] [Greptile][Patch] An unclosed quote made the lenient CSV reader fold every later row into one cell, so the import reported success and dropped those cards. The reader is now `strict=True`, so broken quoting is rejected as `unreadable` and the old collection is kept [src/mcp_server/tools/collection_import.py:_parse]. New cases: `unclosed-quote` and `text-after-closing-quote` in `test_a_rejected_file_names_its_check_stores_nothing_and_echoes_nothing`.
+  Probe proof: `full suite (-m 'not integration'): 4051 collected, 2 failed, 0 errored, exit 1` (RED `[unclosed-quote]`, RED `[text-after-closing-quote]`; harness exit 0, revert clean).

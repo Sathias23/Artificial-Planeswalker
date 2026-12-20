@@ -405,6 +405,12 @@ def _rejected_file(tmp_path: Path, case: str) -> str:
         return str(path)
     if case == "field_too_long":
         return _write(tmp_path, "field.csv", f"Count,Name\n{row}1,{'x' * 200_000}\n")
+    if case == "unclosed_quote":
+        # A lenient reader folds every row after the open quote into one cell and stores the rest.
+        body = f'2,Lightning Bolt,ok\n4,Counterspell,"unfinished\n1,{_SENTINEL},ok\n'
+        return _write(tmp_path, "unclosed.csv", f"Count,Name,Notes\n{body}")
+    if case == "stray_quote":
+        return _write(tmp_path, "stray.csv", f'Count,Name\n2,"Lightning Bolt"x\n{row}')
     if case == "name_twice":
         return _write(tmp_path, "twice.csv", f"Count,Name,name\n1,{_SENTINEL},x\n")
     if case == "count_twice":
@@ -429,6 +435,8 @@ def _rejected_file(tmp_path: Path, case: str) -> str:
         pytest.param("not_utf8", "not_utf8", id="not-utf8"),
         pytest.param("too_large", "too_large", id="over-10-mb"),
         pytest.param("field_too_long", "unreadable", id="csv-error"),
+        pytest.param("unclosed_quote", "unreadable", id="unclosed-quote"),
+        pytest.param("stray_quote", "unreadable", id="text-after-closing-quote"),
         pytest.param("name_twice", "bad_header", id="name-twice"),
         pytest.param("count_twice", "bad_header", id="count-twice"),
         pytest.param("tradelist_only", "bad_header", id="tradelist-count-only"),
