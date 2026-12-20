@@ -3,7 +3,7 @@ title: 'The operator imports a file of owned cards and looks a count up'
 type: feature
 ticket: '2'
 created: '2026-12-20'
-status: review
+status: done
 baseline_revision: '85bdcd89307a8e7675c1db96c96f9248e453f125'
 route: full
 route_source: auto
