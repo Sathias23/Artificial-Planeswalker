@@ -107,3 +107,8 @@ Fix findings Brad dropped at the board review; ids are those stamped in `review-
 
 - Detecting a steal assumes `controllerSeatId` changes on the same instance while it stays on the battlefield (`src/arena/tracker.py:578`). No real log holds a steal; if Arena marks one with an annotation or a new instance id, the gained and regained lines never appear. Unverified, medium if real. Settle with a real log holding a steal and record its shape in bug 14's ticket.
 - An undo full state without an int `prevGameStateId` keeps a rolled-back steal line (`src/arena/tracker.py:331`). Pre-existing for every event kind: rollback has always needed an int `prevGameStateId`. Unverified; settle with a real undo state's shape, as neither current log holds one.
+
+## Deferred from: code review of story-the-operator-imports-a-file-of-owned-cards-and-looks-a-count-plan (2026-12-20)
+
+- **Import speed at a realistic collection size is unmeasured.** `import_collection` resolves each distinct name with a separate `resolve_name` call, and every miss runs a substring scan. Nobody has timed an import of a collection-sized file, so a client timeout on a large collection is unverified. If it happens it would be medium. Settle it by timing a made-up import of about 5,000 distinct names, and batch the exact-name resolve if it is slow.
+- **The skills' `lookup_card_by_name` row omits `database_not_initialized`.** This predates story 14.2: the four skills list the lookup's statuses without it, though the tool can answer it.
