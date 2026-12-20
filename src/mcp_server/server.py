@@ -73,6 +73,10 @@ from src.mcp_server.tools.build_search_index import build_search_index as _build
 from src.mcp_server.tools.card_lookup import CardLookupResult, lookup_card
 from src.mcp_server.tools.card_search import CardSearchResult
 from src.mcp_server.tools.card_search import search_cards as _search_cards_helper
+from src.mcp_server.tools.collection_import import CollectionImportResult
+from src.mcp_server.tools.collection_import import (
+    import_collection as _import_collection_helper,
+)
 from src.mcp_server.tools.companion import (
     CompanionStatusResult,
     SetActiveDeckResult,
@@ -236,6 +240,7 @@ def build_server(
         card_name: str,
         format: str | None = None,
         games: list[str] | None = None,
+        include_owned: bool = False,
     ) -> CardLookupResult:
         """Look up a Magic: The Gathering card by exact or fuzzy name.
 
@@ -248,18 +253,72 @@ def build_server(
             card_name: Exact or partial card name (e.g. "Lightning Bolt" or "bolt").
             format: Optional MTG format (e.g. "standard") to restrict to legal cards.
             games: Optional platforms to filter by (e.g. ["arena", "paper"]).
+            include_owned: Also report how many copies of the found card the operator's
+                imported collection holds (default False). A ``found`` answer then carries
+                ``owned_count`` (0 when the collection holds none) and
+                ``collection_imported_at`` (when that collection was imported, UTC); the
+                candidates of an ``ambiguous`` answer carry no count.
 
         Returns:
             A result whose ``status`` is ``found`` (single ``card``),
             ``ambiguous`` (up to 10 ``matches`` to choose from, in name order; the
             message says "more than 10" when more matched, so refine the name),
-            ``not_found``, or
+            ``not_found``, ``database_not_initialized`` (run ``initialize_database``),
+            ``collection_not_imported`` (``include_owned`` was asked and no collection has
+            been imported — run ``import_collection``; no card is returned), or
             ``error`` (the local card database could not be read or written — see ``message``).
         """
         return await _in_session(
             "lookup_card_by_name",
-            lambda session: lookup_card(session, card_name, format=format, games=games),
+            lambda session: lookup_card(
+                session, card_name, format=format, games=games, include_owned=include_owned
+            ),
             lambda message: CardLookupResult(status="error", message=message),
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+    async def import_collection(path: str) -> CollectionImportResult:
+        """Replace the operator's stored collection of owned cards with a CSV file's cards.
+
+        Reads the comma-separated (CSV) file at ``path`` on this machine; give the
+        file's full path (a leading ``~`` is expanded). Its first row is a header that
+        must name one ``Count`` column and one ``Name`` column, in any order and any
+        letter case; every other column is ignored. The file must be UTF-8 (a
+        byte-order mark is fine) and at most 10 MB. Each row's name resolves the way
+        ``lookup_card_by_name`` resolves one, with no format or games filter, and rows
+        naming the same card are summed into one owned count. A row is skipped, and the
+        others still import, when its name is blank (``blank_name``), names no card
+        (``unknown_card``) or matches several cards (``several_cards`` — write the name
+        in full), or its count is not a whole number of 1 or more or is too large to
+        store (``bad_count``). The
+        answer lists the first 50 skipped rows (row number, the header being row 1;
+        the name, cut to 100 characters; the reason) and counts the rest in
+        ``skipped_unlisted``.
+
+        A successful import replaces the whole stored collection: cards the previous
+        file held and this one does not are no longer owned. A file with no rows below
+        its header, or whose every row is skipped, stores nothing and keeps the old
+        collection. Owned counts are read back by ``lookup_card_by_name`` with
+        ``include_owned`` set. Stateless: pass ``path`` every call.
+
+        Args:
+            path: Path to the CSV file on this machine (e.g. "C:/Users/me/cards.csv").
+
+        Returns:
+            A result whose ``status`` is ``ok`` (stored — ``rows_read``, ``cards_stored``,
+            ``copies_stored``, ``rows_skipped`` and ``imported_at``, the import time in
+            UTC), ``nothing_stored`` (no rows, or every row skipped; the old collection is
+            kept — ``message`` says why), ``rejected`` (the file failed the check named in
+            ``rejected_check``: ``missing``, ``too_large``, ``unreadable``, ``not_utf8`` or
+            ``bad_header``; nothing stored and none of the file quoted),
+            ``database_not_initialized`` (run ``initialize_database`` first), or ``error``
+            (the local card database could not be read or written; the old collection is
+            kept — see ``message``).
+        """
+        return await _in_session(
+            "import_collection",
+            lambda session: _import_collection_helper(session, path),
+            lambda message: CollectionImportResult(status="error", message=message),
         )
 
     @mcp.tool()

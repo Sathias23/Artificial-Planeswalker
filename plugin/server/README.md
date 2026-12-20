@@ -25,6 +25,7 @@ your client supplies the model, the server supplies fast, accurate MTG data and 
 | **Deck management** | `create_deck`, `clone_deck` (independent copy of cards and metadata), `list_decks`, `load_deck`, `update_deck` (rename, set or clear strategy/tags), `delete_deck`, `add_card_to_deck`, `set_card_quantity` (set a card's copies; `0` removes it), `remove_card_from_deck`, `view_deck` *(deprecated — use the [companion app](#the-companion-app))*, `import_decklist` (bulk import of an Arena export or a plain card list) |
 | **Deck analysis** | `analyze_mana_curve`, `detect_synergies`, `validate_deck` |
 | **Deck power assessment** *(experimental)* | `assess_deck_power`, `compare_deck_power` |
+| **[Your collection](#your-collection)** | `import_collection` — stores the cards you own, with a count for each, from a CSV file; `lookup_card_by_name` with `include_owned` then reports how many copies of a card you own |
 | **[Companion app](#the-companion-app)** | `companion_set_active_deck` — puts a saved deck on the companion's live browser view; `companion_show_suggestions` — puts a list of suggested cards on the same view, as cards rather than as text; `companion_show_swaps` — puts proposed card trades on the same view, out-card and in-card side by side with the reasoning; `companion_show_tier_list` — puts cards ranked into named S–D tiers on the same view, each tier a lettered chip with its cards beside it; `companion_show_groups` — puts titled card groups on the same view, each a heading with its rationale paragraph and its cards beneath it; `companion_status` — read-only: reports whether the companion is running, its URL, how many tabs are open, and the exact command that launches it. The others all report `app_not_running` when the companion isn't up, and the agent can then open it for you |
 | **First-run setup** | `initialize_database`, `build_search_index` |
 | **[Live Arena game state](#live-arena-game-state)** *(separate `arena-game-state` server)* | `read_game_state` — reads your latest MTG Arena game, or an earlier one with `games_back`, straight from the client's log, so the agent can review a game or explain a play without a screenshot |
@@ -53,6 +54,26 @@ local [Commander Spellbook snapshot](#combo-snapshot-deck-power-assessment); wit
 assessment still runs at reduced confidence. *Experimental:* scoring calibration is still
 being tuned — expect the numbers (not the shape of the output) to shift in upcoming
 releases.
+
+### Your collection
+
+Tell the agent which cards you own and it can say how many copies of a card you have. Ask it to run
+**`import_collection`** with the full path to a CSV file on your machine. The file's header row
+needs a `Count` column and a `Name` column, in any order and any letter case; every other column is
+ignored, so a Moxfield collection export imports as it is. The file must be UTF-8 (with or without a
+byte-order mark) and at most 10 MB.
+
+- Each name is matched the way `lookup_card_by_name` matches one, and rows that name the same
+  card (two printings, say) are added together into one count.
+- A row is skipped, and the rest still import, when its name is blank, names no card, matches
+  several cards, or its count is not a whole number of 1 or more (or is too large to store). The
+  answer lists the first 50 skipped rows with their row number and reason, and counts the rest.
+- Each import **replaces** the stored collection, so import your whole collection each time. A file
+  whose rows are all skipped, or that has no rows, stores nothing and keeps the collection you
+  had.
+
+Then `lookup_card_by_name` with `include_owned` set answers the found card's owned count (0 if you
+own none) and when the collection was imported. Card database updates keep the counts.
 
 ## Requirements
 
@@ -96,7 +117,7 @@ The launch command is the same everywhere — only the config file differs.
 <details>
 <summary><b>Claude Code</b> (plugin — tools + skills, two commands)</summary>
 
-Install the plugin from this repo's built-in marketplace to get all 28 tools **and** the five
+Install the plugin from this repo's built-in marketplace to get all 29 tools **and** the five
 skills in any project — no clone required:
 
 ```
@@ -134,7 +155,7 @@ codex plugin marketplace add Sathias23/Artificial-Planeswalker
 ```
 
 Open the `/plugins` browser inside Codex and install **artificial-planeswalker** — that gives
-you the 28 tools *and* the five skills. If Codex also auto-surfaces this repo's
+you the 29 tools *and* the five skills. If Codex also auto-surfaces this repo's
 *Claude Code* marketplace, skip it — that variant's config only works inside Claude Code
 (see [openai/codex#19372](https://github.com/openai/codex/issues/19372)).
 

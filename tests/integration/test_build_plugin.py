@@ -280,6 +280,7 @@ async def test_server_registers_expected_tools() -> None:
     names = {tool.name for tool in result.tools}
     assert names == {
         "lookup_card_by_name",
+        "import_collection",
         "search_cards",
         "list_decks",
         "create_deck",

@@ -25,6 +25,10 @@ from src.data.models.card import (  # noqa: F401
     NOCASE_PRINTED_NAME_INDEX,
     CardModel,
 )
+from src.data.models.collection import (  # noqa: F401
+    CollectionMetaModel,
+    OwnedCardModel,
+)
 from src.data.models.combo import (  # noqa: F401
     ComboSnapshotMetaModel,
     ComboVariantModel,

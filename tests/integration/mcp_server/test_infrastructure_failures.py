@@ -2,7 +2,7 @@
 
 "Never raise" is every tool's contract, and until the edge guard (``src/mcp_server/tools/
 failures.py``) the readiness probe, the sqlite-vec connection and the embedder load all ran outside
-each tool's own ``try``. This file drives **all 28 tools** through an in-process MCP client under
+each tool's own ``try``. This file drives **all 29 tools** through an in-process MCP client under
 four injected failures and asserts that none answers ``isError`` and that each status is one its
 result model declares (read from the tool's own advertised ``outputSchema``, so a status the model
 does not declare cannot pass):
@@ -80,15 +80,17 @@ _VECTOR_TOOLS = ("semantic_search_cards", "find_similar_cards", "build_search_in
 _ABSENT_DECK = "deck-that-does-not-exist"
 
 
-def _tool_calls(deck_id: str) -> dict[str, dict[str, Any]]:
-    """Valid arguments for all 28 tools, in a call order that keeps every one meaningful.
+def _tool_calls(deck_id: str, collection_csv: Path) -> dict[str, dict[str, Any]]:
+    """Valid arguments for all 29 tools, in a call order that keeps every one meaningful.
 
     The destructive pair is defanged: ``delete_deck`` and ``view_deck`` target an absent deck (no
     deletion, no file, no browser), ``initialize_database`` runs with ``update`` off and
-    ``build_search_index`` without ``rebuild``.
+    ``build_search_index`` without ``rebuild``. ``import_collection`` reads a real file naming a
+    seeded card, so on a readable database it gets past every file check to the write.
     """
     return {
         "lookup_card_by_name": {"card_name": "Inferno Dragon"},
+        "import_collection": {"path": str(collection_csv)},
         "search_cards": {"colors": ["R"]},
         "list_decks": {},
         "create_deck": {"name": "Probe"},
@@ -135,6 +137,7 @@ class OfflineStubs:
 
     imports: list[str] = field(default_factory=list)
     model_loads: list[str] = field(default_factory=list)
+    collection_csv: Path = Path()
 
 
 @pytest.fixture(autouse=True)
@@ -145,7 +148,9 @@ def offline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Offline
     expected status) and the model stub raises fastembed's own offline ``ValueError``. Both record
     first, so a test can also assert they were never reached.
     """
-    stubs = OfflineStubs()
+    collection_csv = tmp_path / "collection.csv"
+    collection_csv.write_text("Count,Name\n2,Inferno Dragon\n", encoding="utf-8")
+    stubs = OfflineStubs(collection_csv=collection_csv)
 
     async def no_scryfall(session: AsyncSession, *, bulk_type: str = "default_cards") -> None:
         stubs.imports.append(bulk_type)
@@ -180,18 +185,18 @@ def _text_of(structured: dict[str, Any] | None) -> str:
     return str(structured.get("message") or structured.get("summary") or "")
 
 
-async def _call_every_tool(server: Any, deck_id: str) -> dict[str, Answer]:
-    """Call all 28 tools in one MCP session and return each answer, keyed by tool name.
+async def _call_every_tool(server: Any, deck_id: str, offline: OfflineStubs) -> dict[str, Answer]:
+    """Call all 29 tools in one MCP session and return each answer, keyed by tool name.
 
     Also pins the coverage itself: the tools called must be exactly the tools the server lists, so
-    a 29th tool cannot be added without joining every scenario here.
+    a 30th tool cannot be added without joining every scenario here.
     """
-    calls = _tool_calls(deck_id)
+    calls = _tool_calls(deck_id, offline.collection_csv)
     answers: dict[str, Answer] = {}
     async with create_connected_server_and_client_session(server) as client:
         listed = {tool.name: tool for tool in (await client.list_tools()).tools}
         assert set(listed) == set(calls), "every listed tool is driven, and nothing else"
-        assert len(listed) == 28
+        assert len(listed) == 29
         for name, args in calls.items():
             result = await client.call_tool(name, args)
             schema = listed[name].outputSchema or {}
@@ -256,7 +261,7 @@ async def _seed_vec_deck(seeded_vec_db: SeededVecDB) -> str:
         return deck.id
 
 
-# --- the four injected failures × all 28 tools ---------------------------------------------------
+# --- the four injected failures × all 29 tools ---------------------------------------------------
 
 
 @pytest.fixture
@@ -279,7 +284,7 @@ async def test_a_corrupt_file_answers_error_from_every_database_tool(
         connection_factory=ConnectionFactory(db_path=str(db_path), busy_timeout_ms=0),
     )
 
-    answers = await _call_every_tool(server, "deck-anything")
+    answers = await _call_every_tool(server, "deck-anything", offline)
 
     assert _database_failure_problems(answers) == []
     # The edge names the driver's own reason, not SQLAlchemy's statement echo.
@@ -327,7 +332,7 @@ async def test_a_locked_file_answers_error_from_every_database_tool(
         connection_factory=ConnectionFactory(db_path=str(db_path), busy_timeout_ms=0),
     )
 
-    answers = await _call_every_tool(server, deck_id)
+    answers = await _call_every_tool(server, deck_id, offline)
 
     assert _database_failure_problems(answers) == []
     for name in ("lookup_card_by_name", "list_decks", "load_deck", "find_similar_cards"):
@@ -352,7 +357,7 @@ async def test_a_missing_vector_extension_answers_error_from_the_three_vector_to
         connection_factory=ConnectionFactory(db_path=str(db_path)),
     )
 
-    answers = await _call_every_tool(server, deck_id)
+    answers = await _call_every_tool(server, deck_id, offline)
 
     problems = _contract_problems(answers)
     for name, answer in answers.items():
@@ -378,7 +383,7 @@ async def test_an_offline_first_model_load_answers_error_from_the_two_embedding_
         connection_factory=ConnectionFactory(db_path=str(db_path)),
     )
 
-    answers = await _call_every_tool(server, deck_id)
+    answers = await _call_every_tool(server, deck_id, offline)
 
     problems = _contract_problems(answers)
     for name, answer in answers.items():

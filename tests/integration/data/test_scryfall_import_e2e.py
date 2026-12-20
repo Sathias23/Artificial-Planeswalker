@@ -23,10 +23,13 @@ from src.data.importers.importer import import_cards
 from src.data.importers.parser import stream_cards
 from src.data.importers.transformers import transform_scryfall_card
 from src.data.models.card import CardModel
+from src.data.models.collection import OwnedCardModel
 from src.data.models.deck import DeckModel
 from src.data.models.deck_card import DeckCardModel
 from src.data.repositories.card import CardRepository
 from src.data.schemas.deck import MAX_CARD_QUANTITY
+from src.mcp_server.tools.card_lookup import lookup_card
+from src.mcp_server.tools.collection_import import import_collection
 from src.mcp_server.tools.initialize_database import initialize_database
 from tests.fixtures.card_data import create_om1_spm_cards
 from tests.fixtures.scryfall_bulk import import_through_orchestrator, serve_bulk_file
@@ -473,6 +476,40 @@ async def test_reconcile_repoints_deck_cards_to_canonical(empty_card_db, monkeyp
             select(CardModel).where(CardModel.oracle_id == _SHARED_ORACLE_ID)
         )
         assert [row.id for row in result.scalars().all()] == ["spm-276"]
+
+
+async def test_a_refresh_that_moves_an_owned_cards_row_keeps_its_count(
+    empty_card_db, monkeypatch, tmp_path
+):
+    """E14-REQ-13: owned counts key on the Oracle id, which the moved row keeps, so the count
+    survives and the reconcile's clean-up (delete the stale row, repoint the deck) still runs."""
+    async with empty_card_db() as session:
+        session.add(create_om1_spm_cards()[1])  # om1-153, the printing an older import kept
+        deck = DeckModel(name="Goblin Deck", format="modern")
+        session.add(deck)
+        await session.flush()
+        session.add(DeckCardModel(deck_id=deck.id, card_id="om1-153", quantity=4))
+        await session.commit()
+        collection = tmp_path / "collection.csv"
+        collection.write_text("Count,Name\n3,Ultimate Green Goblin\n", encoding="utf-8")
+        imported = await import_collection(session, str(collection))
+        assert imported.status == "ok"
+
+    async with empty_card_db() as session:
+        stats = await import_through_orchestrator(
+            session, monkeypatch, _snapshot_b(), temp_dir=tmp_path
+        )
+        assert stats.reconcile.rows_deleted == 1
+        assert stats.reconcile.deck_cards_repointed == 1
+
+        owned = await session.execute(select(OwnedCardModel.oracle_id, OwnedCardModel.quantity))
+        assert owned.tuples().all() == [(_SHARED_ORACLE_ID, 3)]
+
+        looked_up = await lookup_card(session, "Ultimate Green Goblin", include_owned=True)
+        assert looked_up.status == "found"
+        assert looked_up.card is not None and looked_up.card.id == "spm-276"  # the moved row
+        assert looked_up.owned_count == 3
+        assert looked_up.collection_imported_at == imported.imported_at
 
 
 async def test_reconcile_merges_deck_quantities_when_deck_holds_both_printings(

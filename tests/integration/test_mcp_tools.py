@@ -108,6 +108,26 @@ async def test_lookup_card_no_match_is_graceful(
     assert sc["message"]
 
 
+async def test_import_collection_round_trip(
+    seeded_card_db: async_sessionmaker[AsyncSession], tmp_path: Path
+):
+    """A made-up CSV crosses the wire into the collection; the lookup reads its count back."""
+    path = tmp_path / "collection.csv"
+    path.write_text("Count,Name\n2,Counterspell\n", encoding="utf-8")
+    server = build_server(session_factory=seeded_card_db)
+    async with create_connected_server_and_client_session(server) as client:
+        imported = await client.call_tool("import_collection", {"path": str(path)})
+        looked_up = await client.call_tool(
+            "lookup_card_by_name", {"card_name": "Counterspell", "include_owned": True}
+        )
+
+    assert imported.isError is False and imported.structuredContent is not None
+    assert imported.structuredContent["status"] == "ok"
+    assert imported.structuredContent["cards_stored"] == 1
+    assert looked_up.structuredContent is not None
+    assert looked_up.structuredContent["owned_count"] == 2
+
+
 async def test_search_cards_by_color(seeded_card_db: async_sessionmaker[AsyncSession]):
     """search_cards by color returns lightweight CardSummary rows via the harness."""
     server = build_server(session_factory=seeded_card_db)
@@ -2179,6 +2199,7 @@ async def test_companion_show_happy_path_round_trip(
 ROUND_TRIPPED = frozenset(
     {
         "lookup_card_by_name",
+        "import_collection",
         "search_cards",
         "list_decks",
         "create_deck",
