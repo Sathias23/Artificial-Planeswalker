@@ -20,6 +20,7 @@ import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.data.models.card import CardModel
 from src.data.repositories.collection import (
     CollectionRepository,
     collection_state_on_connection,
@@ -230,6 +231,7 @@ async def test_owned_only_with_no_owned_match_is_empty_and_says_the_filter_was_o
     assert answer["status"] == "empty"
     assert answer["cards"] == []
     assert "The owned-only filter was on" in answer["message"]
+    assert "Drop `owned_only` to search every card." in answer["message"]
     assert _imported_at(answer) == _IMPORTED_AT
     if tool == "find_similar_cards":
         assert answer["seed"]["owned_count"] == 2
@@ -277,6 +279,65 @@ async def test_nothing_imported_answers_collection_not_imported(
     if tool == "find_similar_cards":
         assert answer["seed"] is None
         assert answer["matches"] == []
+
+
+@pytest.mark.parametrize("option", ["include_owned", "owned_only"])
+@pytest.mark.parametrize(
+    "card_name", ["in", "No Such Card Anywhere"], ids=["ambiguous-name", "unknown-name"]
+)
+async def test_nothing_imported_find_similar_answers_before_resolving_the_seed(
+    seeded_vec_db: SeededVecDB, card_name: str, option: str
+) -> None:
+    # The collection check runs before the seed resolves, so a name that would answer
+    # ``ambiguous`` or ``not_found`` still answers ``collection_not_imported``.
+    answer = await _vec_call(
+        seeded_vec_db, "find_similar_cards", card_name=card_name, **{option: True}
+    )
+
+    assert answer["status"] == "collection_not_imported"
+    assert answer["seed"] is None
+    assert answer["matches"] == []
+    assert answer["cards"] == []
+
+
+@pytest.mark.parametrize("option", ["include_owned", "owned_only"])
+async def test_find_similar_with_an_unindexed_seed_counts_the_seed_and_dates_the_answer(
+    seeded_vec_db: SeededVecDB, option: str
+) -> None:
+    # A card added after the index build: it resolves on ``cards`` but has no ``card_vec`` row.
+    async with seeded_vec_db.session_factory() as session:
+        session.add(
+            CardModel(
+                id="vec-ghost",
+                name="Ghost Wanderer",
+                printed_name=None,
+                oracle_id="oracle-ghost",
+                mana_cost="{1}{W}",
+                cmc=2.0,
+                type_line="Creature — Spirit",
+                oracle_text="Flying.",
+                rarity="common",
+                set_code="TST",
+                set_name="Test Set",
+                collector_number="99",
+                colors=["W"],
+                color_identity=["W"],
+            )
+        )
+        await session.commit()
+    await _store_collection(seeded_vec_db.session_factory, {**_OWNED, "oracle-ghost": 3})
+
+    answer = await _vec_call(
+        seeded_vec_db, "find_similar_cards", card_name="Ghost Wanderer", **{option: True}
+    )
+
+    assert answer["status"] == "not_found"
+    assert answer["cards"] == []
+    assert answer["seed"]["name"] == "Ghost Wanderer"
+    assert answer["seed"]["owned_count"] == 3
+    assert _imported_at(answer) == _IMPORTED_AT
+    # Nothing was searched, so the note only dates the seed's count, even under owned_only.
+    assert answer["message"].endswith(owned_note(_IMPORTED_AT, False))
 
 
 @pytest.mark.parametrize("tool", _SEARCH_TOOLS)

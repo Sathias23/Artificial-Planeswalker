@@ -387,7 +387,9 @@ against `src/mcp_server/` ground truth and a live dry-run.)
 - **An `ok` can hold fewer than `limit`** when a narrow filter (`format`, `games`) runs out of
   matches among the nearest 4,096 cards; the `message` then says so. Use `search_cards` for the
   full filtered set; a short `owned_only` semantic search is retried the same way, through
-  `search_cards` with `owned_only`, which pages through every owned card.
+  `search_cards` with `owned_only`, which pages through every owned card. That search takes no
+  meaning query: turn the description into `oracle_text` / `types` / `keywords` filters, and its
+  results come back unranked (sorted by mana value).
 - **Valid `games` are exactly `paper` / `arena` / `mtgo`** — any other value (`"mtga"`, `"online"`, …)
   returns `invalid` from every tool that accepts `games`.
 

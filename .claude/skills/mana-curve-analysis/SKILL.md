@@ -202,7 +202,9 @@ is no remembered format or "active deck."
 - **An `ok` can hold fewer than `limit`** when a narrow filter (`format`, `games`) runs out of
   matches among the nearest 4,096 cards; the `message` then says so. Use `search_cards` for the
   full filtered set; a short `owned_only` semantic search is retried the same way, through
-  `search_cards` with `owned_only`, which pages through every owned card.
+  `search_cards` with `owned_only`, which pages through every owned card. That search takes no
+  meaning query: turn the description into `oracle_text` / `types` / `keywords` filters, and its
+  results come back unranked (sorted by mana value).
 - **`lookup_card_by_name` success is `found`, not `ok`** — the one tool whose success sentinel differs;
   don't apply the "assume `ok`" reflex or a good lookup reads as a miss.
 - **Valid `games` are exactly `paper` / `arena` / `mtgo`** — any other value (`"mtga"`, `"online"`, …)

@@ -148,3 +148,40 @@ context:
 - `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src/`, `uv run mypy src/ --platform win32`, `uv run pytest -m "not integration"` -- expected: clean
 - `npm run gen:api` from `ui/` -- expected: `git diff --exit-code ui/src/api` clean
 - `uv run python -m scripts.probe_harness --expect-red '<node id>'` per planted guard -- expected: red proof line; revert checked with `git diff --exit-code`
+
+## Code Review
+
+### 2026-12-21
+
+**Code review complete.** 1 `decision-needed`, 6 `patch`, 2 `defer`, 13 rejected. Lenses: blind-hunter, edge-case-hunter, verification-gap, intent-alignment (all ran; the generated `plugin/` mirror was left out of the reviewed diff), plus the builder's two flagged items.
+
+- [x] [Review][Decision] (Brad chose (a), 2026-12-21; applied) The `import_collection` tool description says only `lookup_card_by_name` reads counts back — the agent reads this text, and it now leaves out the three searches. Options: (a) one-sentence docstring edit naming the searches' `include_owned` / `owned_only`, no behaviour change; (b) leave it, per the story's "no change to `import_collection`" boundary. Recommended: (a) — the boundary is about behaviour, and stale tool text misleads the caller.
+- [x] [Review][Patch] No test covers `find_similar_cards`' seed-found-but-not-indexed `not_found` with `include_owned` or `owned_only` (seed count, import time, plain counts sentence) [src/mcp_server/tools/find_similar.py:428]
+- [x] [Review][Patch] Nothing pins that `find_similar_cards` checks the collection before resolving the seed (ambiguous and unknown names with nothing imported) [src/mcp_server/tools/find_similar.py:406]
+- [x] [Review][Patch] The owned-only recall case can't fail on ranking: `DEFAULT_K` 5 returns all 4 owned cards in any order [tests/integration/search/test_rag_eval.py]
+- [x] [Review][Patch] An empty owned-only answer never suggests dropping `owned_only` [src/mcp_server/tools/messages.py]
+- [x] [Review][Patch] The skills' fallback to `search_cards` with `owned_only` doesn't say how to turn the description into filters, or that results come back unranked [.claude/skills/*/SKILL.md]
+- [x] [Review][Patch] The recall eval's import time is hand-typed and only checked for not-None [tests/integration/search/test_rag_eval.py]
+- [x] [Review][Defer] No guard enforces that the companion never reads the collection [tests/unit/companion/test_import_boundary.py] — deferred: pre-existing since story 14.2's reads; the rule holds in today's code.
+- [x] [Review][Defer] The skills and the `search_cards` docstring say `page_size` is silently capped at 50, but the tool answers `invalid` above 50 [.claude/skills/*/SKILL.md] — deferred: pre-existing wording.
+
+Rejected:
+- The collection reads aren't one snapshot, so an import landing mid-search could mismatch counts (three lenses): low, rarely visible, complex fix; consistent with story 14.2's review.
+- The semantic empty message overstates what was searched: false.
+- An explicit `include_owned=False` with `owned_only` is untested: false; it runs the same path as omitting it.
+- `include_owned` and `owned_only` together are untested: no defect.
+- The semantic tool's `counts.get` against find-similar's `counts[...]`: false; the missing-key case can't happen.
+- Result-model status `Literal` order: no defect; a list order isn't a check order.
+- The 51-id `IN` read is unbounded: false; it's documented, and the SQLite limit is 32766.
+- INV-3 pinned for `ok` answers only: a defensible reading, accepted in 14.2.
+- Existing test files edited: additive, and the story requires it.
+- Window and cap cases run on the sync helpers: matches the story's Verification table.
+- Find-similar's `ambiguous` and unresolved `not_found` carry no import time: defensible, consistent with the lookup.
+- The plain counts sentence on find-similar's not-indexed `not_found` under `owned_only`: intentional and documented.
+- The `plugin/` mirror missing from the reviewed diff: left out by design.
+
+Probe proofs (tree staged before each plant; every revert checked with `git diff --exit-code`):
+- F1 (removed `collection_imported_at` from find-similar's not-indexed `not_found`): `full suite (-m 'not integration'): 4096 collected, 2 failed, 0 errored, exit 1`; RED `test_find_similar_with_an_unindexed_seed_counts_the_seed_and_dates_the_answer[include_owned]` and `[owned_only]`; harness exit 0.
+- F2 (moved the collection check after seed resolution): `full suite (-m 'not integration'): 4096 collected, 4 failed, 0 errored, exit 1`; RED `test_nothing_imported_find_similar_answers_before_resolving_the_seed[ambiguous-name-include_owned]`, `[ambiguous-name-owned_only]`, `[unknown-name-include_owned]`, `[unknown-name-owned_only]`; harness exit 0.
+- F5 (removed the "Drop `owned_only`" hint): `full suite (-m 'not integration'): 4096 collected, 3 failed, 0 errored, exit 1`; RED `test_owned_only_with_no_owned_match_is_empty_and_says_the_filter_was_on[search_cards]`, `[semantic_search_cards]`, `[find_similar_cards]`; harness exit 0.
+- F3: the recall case is `@pytest.mark.integration`, outside the harness's `-m 'not integration'` suite, so it was planted and run directly with pytest (not a harness proof). With owned-only results reversed in `semantic_search_cards`, `test_owned_only_query_finds_the_owned_expected_card` failed: `AssertionError: 'Murder' not first among the owned results: ['Sol Ring', 'Divination', 'Shock', 'Murder']`; the old membership assertion would have passed.

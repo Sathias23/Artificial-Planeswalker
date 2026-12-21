@@ -128,7 +128,9 @@ the search you run (`semantic_search_cards`, `find_similar_cards` or `search_car
 is then a card they own, carrying its `owned_count`. To see counts without narrowing the search,
 set `include_owned` instead, or call `mcp__artificial-planeswalker__lookup_card_by_name` with
 `include_owned` on one candidate. If an owned-only semantic search comes back short, retry it
-through `search_cards` with `owned_only`. If a tool answers `collection_not_imported`, offer to run
+through `search_cards` with `owned_only`, turning the description into `oracle_text` / `types` /
+`keywords` filters; its results come back by mana value, not by meaning. If a tool answers
+`collection_not_imported`, offer to run
 `mcp__artificial-planeswalker__import_collection` on a CSV file the user names.
 
 ### Step 3 — Suggest (ranked swaps, each with a reason)
@@ -227,7 +229,9 @@ Notes that bite if ignored:
 - **An `ok` can hold fewer than `limit`** when a narrow filter (`format`, `games`) runs out of
   matches among the nearest 4,096 cards; the `message` then says so. Use `search_cards` for the
   full filtered set; a short `owned_only` semantic search is retried the same way, through
-  `search_cards` with `owned_only`, which pages through every owned card.
+  `search_cards` with `owned_only`, which pages through every owned card. That search takes no
+  meaning query: turn the description into `oracle_text` / `types` / `keywords` filters, and its
+  results come back unranked (sorted by mana value).
 - **`search_cards.page_size` is *silently clamped* to 50, not rejected** — unlike the semantic `limit`,
   `page_size > 50` does **not** error; you just get 50 (and may mis-page). Request ≤50 and page through.
 - **`lookup_card_by_name` signals success as `found`, NOT `ok`** — it's the one tool whose success

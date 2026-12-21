@@ -299,7 +299,9 @@ def build_server(
         file held and this one does not are no longer owned. A file with no rows below
         its header, or whose every row is skipped, stores nothing and keeps the old
         collection. Owned counts are read back by ``lookup_card_by_name`` with
-        ``include_owned`` set. Stateless: pass ``path`` every call.
+        ``include_owned`` set, and by ``search_cards``, ``semantic_search_cards`` and
+        ``find_similar_cards`` with ``include_owned`` or ``owned_only`` set. Stateless:
+        pass ``path`` every call.
 
         Args:
             path: Path to the CSV file on this machine (e.g. "C:/Users/me/cards.csv").

@@ -98,7 +98,8 @@ def owned_note(imported_at: datetime, owned_only: bool) -> str:
     Args:
         imported_at: When the collection the counts came from was imported (aware UTC).
         owned_only: Whether the search kept to owned cards; the sentence then says the filter was
-            on, so an ``empty`` answer is not read as "no such card exists".
+            on and how to search every card, so an ``empty`` answer is not read as "no such card
+            exists".
 
     Returns:
         One sentence with a leading space, ready to append.
@@ -107,6 +108,6 @@ def owned_note(imported_at: datetime, owned_only: bool) -> str:
     if owned_only:
         return (
             " The owned-only filter was on: only cards in the collection imported at "
-            f"{stamp} were searched."
+            f"{stamp} were searched. Drop `owned_only` to search every card."
         )
     return f" Owned counts are from the collection imported at {stamp}."

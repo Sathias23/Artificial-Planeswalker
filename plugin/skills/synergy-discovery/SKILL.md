@@ -159,7 +159,9 @@ Notes that bite if ignored:
 - **An `ok` can hold fewer than `limit`** when a narrow filter (`format`, `games`) runs out of
   matches among the nearest 4,096 cards; the `message` then says so. Use `search_cards` for the
   full filtered set; a short `owned_only` semantic search is retried the same way, through
-  `search_cards` with `owned_only`, which pages through every owned card.
+  `search_cards` with `owned_only`, which pages through every owned card. That search takes no
+  meaning query: turn the description into `oracle_text` / `types` / `keywords` filters, and its
+  results come back unranked (sorted by mana value).
 - **`search_cards.page_size` is *silently clamped* to 50, not rejected** — unlike the semantic `limit`,
   `page_size > 50` does **not** error; you just get 50 (and may mis-page). Request ≤50 and page through.
   (Don't imply the two behave the same: one hard-rejects, one silently clamps.)
