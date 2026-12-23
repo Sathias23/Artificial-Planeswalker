@@ -3,7 +3,7 @@ title: 'Searches show and filter on owned counts'
 type: feature
 ticket: '3'
 created: '2026-12-20'
-status: review
+status: done
 baseline_revision: '106441c234bc230f487a848fe12f916e4e0f679a'
 route: full
 route_source: auto
