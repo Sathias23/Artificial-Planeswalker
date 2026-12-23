@@ -1,4 +1,4 @@
-"""Process-lifetime fastembed embedder: bge-small-en-v1.5 -> 384-dim float32, persistent cache."""
+"""Process-lifetime fastembed embedder: bge-base-en-v1.5 -> 768-dim float32, persistent cache."""
 
 import logging
 import os
@@ -36,9 +36,15 @@ def _load_text_embedding() -> type["TextEmbedding"]:
 
 
 # Single source of truth for downstream stories (2.2 schema / 2.3 builder import these — never
-# hardcode the dimension or model name elsewhere).
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
-EMBEDDING_DIM = 384
+# hardcode the dimension or model name elsewhere). Both are folded into every card's content hash
+# (``index_builder.content_hash``), so changing either re-embeds every card on the next plain
+# build, and a ``card_vec`` declared with another dimension is recreated before that build.
+MODEL_NAME = "BAAI/bge-base-en-v1.5"
+EMBEDDING_DIM = 768
+
+#: bge's retrieval instruction, prepended to a search *query* only (never to card text): bge v1.5
+#: embeds a short query nearer the passages that answer it with this prefix than without it.
+QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 
 def _resolve_cache_dir(cache_dir: str | None) -> str:
@@ -50,7 +56,7 @@ def _resolve_cache_dir(cache_dir: str | None) -> str:
     2. The ``FASTEMBED_CACHE_DIR`` env var (operator override; empty or whitespace-only is
        treated as unset).
     3. ``src.paths.fastembed_cache_dir()`` — ``fastembed_cache`` beside ``cards.db`` in the shared
-       central OS data dir, so the ~80 MB model downloads once and is reused by every client.
+       central OS data dir, so the ~210 MB model downloads once and is reused by every client.
 
     The result is **always** a concrete, persistent path; it never falls through to fastembed's
     volatile ``%TEMP%\\fastembed_cache`` default (the operational gotcha the RAG de-risk spike
@@ -72,9 +78,9 @@ def _resolve_cache_dir(cache_dir: str | None) -> str:
 
 
 class Embedder:
-    """Thin synchronous embedding port over a fastembed ``TextEmbedding`` (bge-small-en-v1.5).
+    """Thin synchronous embedding port over a fastembed ``TextEmbedding`` (bge-base-en-v1.5).
 
-    Turns a string into a 384-dim ``float32`` numpy vector. This is the sibling of
+    Turns a string into a 768-dim ``float32`` numpy vector. This is the sibling of
     :class:`~src.search.connection.ConnectionFactory`, but with the **opposite** sharing model:
     a ``sqlite3`` connection is per-thread, whereas the ONNX model is thread-safe and read-only
     at inference (ONNX Runtime releases the GIL during native inference), so it is loaded **once
@@ -107,7 +113,7 @@ class Embedder:
         >>> emb = get_embedder()
         >>> vec = emb.encode("Lightning Bolt")
         >>> vec.shape, vec.dtype
-        ((384,), dtype('float32'))
+        ((768,), dtype('float32'))
     """
 
     def __init__(self, cache_dir: str | None = None) -> None:
@@ -134,7 +140,7 @@ class Embedder:
 
     @property
     def dim(self) -> int:
-        """Embedding dimensionality (384 for bge-small-en-v1.5)."""
+        """Embedding dimensionality (768 for bge-base-en-v1.5)."""
         return EMBEDDING_DIM
 
     @property
@@ -148,14 +154,17 @@ class Embedder:
         return self._cache_dir
 
     def encode(self, text: str) -> NDArray[np.float32]:
-        """Embed a single string into a 384-dim ``float32`` vector.
+        """Embed a single string, as a document, into a 768-dim ``float32`` vector.
+
+        Document side: no instruction is added. A search query goes through
+        :meth:`encode_query` instead.
 
         Args:
             text: The text to embed (for a card this is composed upstream by the index builder
                 as ``name + type_line + mana_cost + oracle_text + keywords``).
 
         Returns:
-            A ``numpy.ndarray`` of shape ``(384,)`` and dtype ``float32`` — the raw, already
+            A ``numpy.ndarray`` of shape ``(768,)`` and dtype ``float32`` — the raw, already
             L2-normalized bge embedding (do not re-normalize).
 
         Raises:
@@ -164,7 +173,7 @@ class Embedder:
         Example:
             >>> vec = get_embedder().encode("Lightning Bolt")
             >>> vec.shape, vec.dtype
-            ((384,), dtype('float32'))
+            ((768,), dtype('float32'))
         """
         if not text:
             raise ValueError("text must be a non-empty string")
@@ -176,6 +185,25 @@ class Embedder:
         vector: NDArray[np.float32] = np.asarray(result[0], dtype=np.float32)
         return vector
 
+    def encode_query(self, text: str) -> NDArray[np.float32]:
+        """Embed a search query: :data:`QUERY_INSTRUCTION` + ``text``, through :meth:`encode`.
+
+        The query side of bge's asymmetric retrieval: card text is embedded as is (:meth:`encode`,
+        :meth:`encode_batch`), a query with the model's search instruction in front.
+
+        Args:
+            text: The natural-language query (must be non-empty).
+
+        Returns:
+            A ``(768,)`` ``float32`` vector, already L2-normalized.
+
+        Raises:
+            ValueError: If ``text`` is empty.
+        """
+        if not text:
+            raise ValueError("text must be a non-empty string")
+        return self.encode(QUERY_INSTRUCTION + text)
+
     def encode_batch(self, texts: Sequence[str]) -> list[NDArray[np.float32]]:
         """Embed a batch of strings in a single fastembed pass, preserving input order.
 
@@ -185,12 +213,12 @@ class Embedder:
             texts: The texts to embed, in the order results should be returned.
 
         Returns:
-            One ``(384,)`` ``float32`` vector per input string, in input order.
+            One ``(768,)`` ``float32`` vector per input string, in input order.
 
         Example:
             >>> vecs = get_embedder().encode_batch(["Lightning Bolt", "Counterspell"])
             >>> len(vecs), vecs[0].shape
-            (2, (384,))
+            (2, (768,))
         """
         vectors: list[NDArray[np.float32]] = [
             np.asarray(vec, dtype=np.float32) for vec in self._model.embed(texts)

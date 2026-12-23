@@ -40,6 +40,6 @@ work created by the project author for this project; it depicts no Magic: The
 Gathering card art and is released under this repository's MIT License.
 
 Local semantic search is powered by fastembed (Apache-2.0,
-https://github.com/qdrant/fastembed) running the BAAI/bge-small-en-v1.5
+https://github.com/qdrant/fastembed) running the BAAI/bge-base-en-v1.5
 embedding model (MIT). Neither is bundled; both are downloaded as ordinary
 dependencies/model artifacts at install/first-index time.

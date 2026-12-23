@@ -2,12 +2,15 @@
 
 The companion to ``initialize_database``: once the card data is imported, this builds the
 ``card_vec`` embedding index that powers ``semantic_search_cards`` / ``find_similar_cards``. It is a
-separate, explicit step because it is heavier — it downloads a small (~80 MB) embedding model on
+separate, explicit step because it is heavier — it downloads a small (~210 MB) embedding model on
 first run and embeds every card. Like the relational tools it guards an un-imported database
 gracefully (``database_not_initialized``); the build itself is idempotent/incremental (a card
 whose composite text hash is unchanged is not re-embedded, and if only its colour flags or mana
-value drifted the filter metadata is rewritten in place), so re-running is cheap. Every build
-also drops the vectors of cards no longer in the database.
+value drifted the filter metadata is rewritten in place), so re-running is cheap. The hash also
+names the embedding model, so after a model change a plain build re-embeds every card (and
+recreates an index of another vector dimension). Non-game cards (tokens, emblems, memorabilia and
+the like) are left out, and any already indexed are removed. Every build also drops the vectors of
+cards no longer in the database.
 """
 
 import logging
@@ -40,6 +43,8 @@ class BuildSearchIndexResult(BaseModel):
         cards_skipped: Cards not re-embedded (their text was unchanged).
         cards_refreshed: Cards whose text was unchanged but whose colour flags / mana value were
             rewritten in place (no re-embedding); a subset of ``cards_skipped``.
+        cards_excluded: Non-game cards left out of the index (tokens, emblems, memorabilia and
+            the like); any of them the index held before are removed on this run.
         cards_pruned: Vectors removed because their card is no longer in the database.
         message: Human-facing summary.
     """
@@ -48,6 +53,7 @@ class BuildSearchIndexResult(BaseModel):
     cards_indexed: int = 0
     cards_skipped: int = 0
     cards_refreshed: int = 0
+    cards_excluded: int = 0
     cards_pruned: int = 0
     message: str
 
@@ -61,7 +67,8 @@ def build_search_index(
 ) -> BuildSearchIndexResult:
     """Build (or incrementally update) the semantic search index from the imported cards.
 
-    Each build also removes the vectors of cards no longer in ``cards`` (``cards_pruned``).
+    Each build leaves out non-game cards (``cards_excluded``) and removes the vectors of cards no
+    longer in ``cards`` (``cards_pruned``).
 
     Args:
         connection_factory: The sync sqlite-vec :class:`~src.search.connection.ConnectionFactory`
@@ -69,7 +76,8 @@ def build_search_index(
         embedder: Test seam; defaults to the process-lifetime
             :func:`~src.search.embedder.get_embedder` singleton (loads the model on first call).
         limit: If set, only embed the first ``limit`` cards (fast dev/test runs).
-        rebuild: Drop the existing index and re-embed every card (needed after a model change).
+        rebuild: Drop the existing index and re-embed every card. A model change does not need
+            it: the content hash names the model, so a plain build re-embeds every card.
 
     Returns:
         A :class:`BuildSearchIndexResult`. A missing card database returns
@@ -84,9 +92,10 @@ def build_search_index(
 
     try:
         # Resolve the embedder BEFORE any destructive rebuild: ``get_embedder`` downloads the
-        # ~80 MB model on first run, and that download must not be able to fail *after* the existing
-        # index has been dropped — otherwise a rebuild could destroy a working index and leave
-        # nothing in its place.
+        # ~210 MB model on first run, and that download must not be able to fail *after* the
+        # existing index has been dropped (by ``rebuild``, or by the build recreating an older
+        # model's index) — otherwise a build could destroy a working index and leave nothing in
+        # its place.
         active_embedder = embedder if embedder is not None else get_embedder()
         if rebuild:
             # Drop the vectors and clear the hash table so every card re-embeds;
@@ -107,6 +116,12 @@ def build_search_index(
         if stats.refreshed
         else ""
     )
+    excluded_note = (
+        f" Left out {stats.excluded:,} non-game card{'' if stats.excluded == 1 else 's'} "
+        "(tokens, emblems, memorabilia and the like)."
+        if stats.excluded
+        else ""
+    )
     pruned_note = (
         f" Removed {stats.pruned:,} vectors of cards no longer in the database."
         if stats.pruned
@@ -117,10 +132,11 @@ def build_search_index(
         cards_indexed=embedded,
         cards_skipped=stats.skipped,
         cards_refreshed=stats.refreshed,
+        cards_excluded=stats.excluded,
         cards_pruned=stats.pruned,
         message=(
             f"Semantic search index built: {embedded:,} cards embedded, "
-            f"{stats.skipped:,} already current{refreshed_note}.{pruned_note} "
+            f"{stats.skipped:,} already current{refreshed_note}.{excluded_note}{pruned_note} "
             "Semantic search is ready."
         ),
     )

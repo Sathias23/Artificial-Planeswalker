@@ -16,7 +16,7 @@ import pytest
 import src.search.embedder as embedder_module
 from src.paths import fastembed_cache_dir
 from src.search import EMBEDDING_DIM, Embedder, get_embedder
-from src.search.embedder import MODEL_NAME, _resolve_cache_dir, reset_embedder
+from src.search.embedder import MODEL_NAME, QUERY_INSTRUCTION, _resolve_cache_dir, reset_embedder
 
 
 class FakeTextEmbedding:
@@ -24,10 +24,12 @@ class FakeTextEmbedding:
 
     It deliberately yields ``float64`` arrays (not ``float32``) so the port's
     ``np.asarray(..., dtype=np.float32)`` coercion is genuinely exercised, and encodes each
-    input's leading character into every element so order preservation can be asserted.
+    input's leading character into every element so order preservation can be asserted. Every
+    text it is given is recorded in ``embedded``, so a test can read what the port sent.
     """
 
     construction_count = 0
+    embedded: list[str] = []
 
     def __init__(self, model_name: str, cache_dir: str) -> None:
         FakeTextEmbedding.construction_count += 1
@@ -36,6 +38,7 @@ class FakeTextEmbedding:
 
     def embed(self, documents, **kwargs):
         for doc in documents:
+            FakeTextEmbedding.embedded.append(doc)
             # Use 0.0 for empty strings to avoid IndexError on doc[0].
             value = float(ord(doc[0])) if doc else 0.0
             yield np.full(EMBEDDING_DIM, value, dtype=np.float64)
@@ -45,6 +48,7 @@ class FakeTextEmbedding:
 def fake_model(monkeypatch):
     """Patch the lazy ``TextEmbedding`` loader with the fake; reset the singleton; clean up."""
     FakeTextEmbedding.construction_count = 0
+    FakeTextEmbedding.embedded = []
     monkeypatch.setattr(embedder_module, "_load_text_embedding", lambda: FakeTextEmbedding)
     reset_embedder()
     yield FakeTextEmbedding
@@ -172,8 +176,8 @@ def test_reset_embedder_forces_rebuild(fake_model) -> None:
 # --- encode / encode_batch contract (AC1, AC4) ---------------------------------------------
 
 
-def test_encode_returns_384_float32(fake_model) -> None:
-    """encode() returns a (384,) float32 vector, coercing the model's looser dtype."""
+def test_encode_returns_an_embedding_dim_float32_vector(fake_model) -> None:
+    """encode() returns an (EMBEDDING_DIM,) float32 vector, coercing the model's looser dtype."""
     vec = get_embedder().encode("Lightning Bolt")
 
     assert isinstance(vec, np.ndarray)
@@ -188,7 +192,7 @@ def test_encode_raises_on_empty_string(fake_model) -> None:
 
 
 def test_encode_batch_one_vector_per_input_in_order(fake_model) -> None:
-    """encode_batch() returns one (384,) float32 vector per input, preserving input order."""
+    """encode_batch() returns one (EMBEDDING_DIM,) float32 vector per input, in input order."""
     texts = ["alpha", "bravo", "charlie"]
     vecs = get_embedder().encode_batch(texts)
 
@@ -198,6 +202,31 @@ def test_encode_batch_one_vector_per_input_in_order(fake_model) -> None:
         assert vec.dtype == np.float32
         # the fake encodes the leading char into every element -> proves order is preserved
         assert vec[0] == float(ord(text[0]))
+
+
+def test_encode_query_sends_the_search_instruction_and_documents_go_without_it(
+    fake_model,
+) -> None:
+    """A query reaches the model behind bge's search instruction; card text reaches it as is."""
+    emb = get_embedder()
+
+    vec = emb.encode_query("draws cards when creatures die")
+    emb.encode("Lightning Bolt")
+    emb.encode_batch(["Counterspell"])
+
+    assert fake_model.embedded == [
+        QUERY_INSTRUCTION + "draws cards when creatures die",
+        "Lightning Bolt",
+        "Counterspell",
+    ]
+    assert vec.shape == (EMBEDDING_DIM,)
+    assert vec.dtype == np.float32
+
+
+def test_encode_query_raises_on_empty_string(fake_model) -> None:
+    """An empty query is refused before the instruction would make it non-empty."""
+    with pytest.raises(ValueError, match="non-empty"):
+        get_embedder().encode_query("")
 
 
 def test_encode_batch_empty_returns_empty(fake_model) -> None:
@@ -212,8 +241,8 @@ def test_embedder_exposes_dim_and_model_name(fake_model) -> None:
     """dim and model_name expose the module constants for downstream callers."""
     emb = get_embedder()
 
-    assert emb.dim == EMBEDDING_DIM == 384
-    assert emb.model_name == MODEL_NAME
+    assert emb.dim == EMBEDDING_DIM == 768
+    assert emb.model_name == MODEL_NAME == "BAAI/bge-base-en-v1.5"
 
 
 def test_embedder_creates_and_uses_resolved_cache_dir(tmp_path, fake_model) -> None:

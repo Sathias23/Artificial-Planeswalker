@@ -3,7 +3,7 @@ title: 'Meaning-based searches rank close matches first and leave out non-game c
 type: bugfix
 ticket: '15'
 created: '2026-12-23'
-status: in-progress
+status: review
 baseline_revision: '9ff3718287774df53eabc31f5ce76d87f9479e16'
 route: full
 route_source: auto
@@ -85,12 +85,12 @@ context:
 
 | Case (real DB) | Before | After |
 |---|---|---|
-| S1 Midnight Reaper / Dark Prophecy / Morbid Opportunist | 1,832 / 27 / 204 | |
-| S2 (B, MV 3) MR / DP / MO | 173 / 4 / 27 | |
-| S3 (limit 30) MR / DP | 418 / 11 | |
-| S4 find_similar(MR): DP / MO / non-game in top 10 | 261 / >500 / Zombie Knight | |
-| Eval 12 (Bolt, Counterspell, Llanowar, Wrath, Skyfire*, Murder, Divination, Birds, Giant Growth, Sol Ring, Serra, Muster*) | 32, 3, 1,328, 31, –, 1, 20, 264, 41, 3,907, 26, – | |
-| Face query (Azcanta) | 16,781 | |
+| S1 Midnight Reaper / Dark Prophecy / Morbid Opportunist | 1,832 / 27 / 204 | 24 / 18 / 5 |
+| S2 (B, MV 3) MR / DP / MO | 173 / 4 / 27 | 5 / 3 / 1 |
+| S3 (limit 30) MR / DP | 418 / 11 | 27 / 3 |
+| S4 find_similar(MR): DP / MO / non-game in top 10 | 261 / >500 / Zombie Knight | 60 / 496 / none |
+| Eval 12 (Bolt, Counterspell, Llanowar, Wrath, Skyfire*, Murder, Divination, Birds, Giant Growth, Sol Ring, Serra, Muster*) | 32, 3, 1,328, 31, –, 1, 20, 264, 41, 3,907, 26, – | 3, 2, 61, 36, –, 1, 140, 52, 8, 6,332, 37, – |
+| Face query (Azcanta) | 16,781 | 566 |
 
 \* not a real card name; absent from the database.
 
@@ -105,17 +105,17 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/search/embedder.py` -- bge-base, 768, `QUERY_INSTRUCTION`, `encode_query` -- the model decision.
-- [ ] `src/search/index_builder.py` -- `is_non_game_card`, `card_rules_text`, read `card_faces`/`legalities`, skip + remove non-game, `BuildStatistics.excluded`, model and dimension in `content_hash`; recreate a wrong-dimension `card_vec` -- BUG-05..08, 13, 14.
-- [ ] `src/search/schema.py`, `src/search/query.py` -- `stored_embedding_dim`; `index_is_populated` false on a dimension mismatch -- an upgraded, unrebuilt install degrades gracefully.
-- [ ] `src/mcp_server/tools/semantic_search.py`, `find_similar.py`, `messages.py` -- `encode_query`; a stale-index message.
-- [ ] `src/mcp_server/tools/build_search_index.py`, `scripts/build_card_embeddings.py` -- `cards_excluded`, message, model size.
-- [ ] `tests/fixtures/embedder.py` -- `encode_query` on both fakes (no instruction, so query/card identities hold).
-- [ ] `tests/unit/search/` -- rule, faces, removal, hash, dimension recreate, stale-index guard; existing table gains `legalities`.
-- [ ] `tests/integration/search/test_rag_eval.py` -- distractor corpus, rank bars, no-non-game sweep over every query and the `find_similar` seed, face case top 5.
-- [ ] `src/mcp_server/server.py`, four skills, `README.md`, `NOTICE`, `docs/architecture.md`, `.github/workflows/recall-eval.yml`, "~80 MB" mentions -- contract and model wording (BUG-15).
-- [ ] `CHANGELOG.md`; `uv run python -m scripts.build_plugin` -- release note with measured re-embed time; plugin drift.
-- [ ] Real-database before/after on the scratch copy via `build_search_index` and the tools -- BUG-12 table below, BUG-13 time.
+- [x] `src/search/embedder.py` -- bge-base, 768, `QUERY_INSTRUCTION`, `encode_query` -- the model decision.
+- [x] `src/search/index_builder.py` -- `is_non_game_card`, `card_rules_text`, read `card_faces`/`legalities`, skip + remove non-game, `BuildStatistics.excluded`, model and dimension in `content_hash`; recreate a wrong-dimension `card_vec` -- BUG-05..08, 13, 14.
+- [x] `src/search/schema.py`, `src/search/query.py` -- `stored_embedding_dim`; `index_is_populated` false on a dimension mismatch -- an upgraded, unrebuilt install degrades gracefully.
+- [x] `src/mcp_server/tools/semantic_search.py`, `find_similar.py`, `messages.py` -- `encode_query`; a stale-index message.
+- [x] `src/mcp_server/tools/build_search_index.py`, `scripts/build_card_embeddings.py` -- `cards_excluded`, message, model size.
+- [x] `tests/fixtures/embedder.py` -- `encode_query` on both fakes (no instruction, so query/card identities hold).
+- [x] `tests/unit/search/` -- rule, faces, removal, hash, dimension recreate, stale-index guard; existing table gains `legalities`.
+- [x] `tests/integration/search/test_rag_eval.py` -- distractor corpus, rank bars, no-non-game sweep over every query and the `find_similar` seed, face case top 5.
+- [x] `src/mcp_server/server.py`, four skills, `README.md`, `NOTICE`, `docs/architecture.md`, `.github/workflows/recall-eval.yml`, "~80 MB" mentions -- contract and model wording (BUG-15).
+- [x] `CHANGELOG.md`; `uv run python -m scripts.build_plugin` -- release note with measured re-embed time; plugin drift.
+- [x] Real-database before/after on the scratch copy via `build_search_index` and the tools -- BUG-12 table below, BUG-13 time.
 
 **Acceptance Criteria:**
 - BUG-09/16: WHEN the new rank and non-game cases run on the baseline code, they shall fail (probe harness proof in Implementation Notes).
@@ -123,6 +123,78 @@ context:
 - WHEN the full Python gate runs (both mypy platforms), it shall pass with `plugin/` regenerated and no drift.
 
 ## Implementation Notes
+
+- **2026-12-23, implementation.** All eleven execution tasks done; status `review`. Deviations
+  from the plan's letter, each with its reason:
+  - `index_is_populated` is unchanged; the dimension check is a new `query.index_is_stale(conn)`
+    (from `schema.stored_embedding_dim`). Making `index_is_populated` false on a mismatch (Tasks)
+    would have answered `INDEX_NOT_BUILT_MESSAGE`; the Design Notes ask for `INDEX_STALE_MESSAGE`
+    after the populated guard, so both tools check `index_is_stale` second and answer
+    `index_unavailable` with it, before the model loads.
+  - `find_similar_cards`' seed-echoing `not_found` message no longer says "yet": it says non-game
+    cards are never indexed and any other card is indexed by the next `build_search_index`.
+    Status and fields unchanged.
+  - The time wording moved with the model: `INDEX_NOT_BUILT_MESSAGE` and the `build_search_index`
+    description said ~5 minutes, now ~30 (measured below).
+  - Counts on master's database: the rule excludes **4,241 distinct cards** (the Notes' 4,245 sums
+    the per-type counts, so a card with two of the type words counted twice); 1,012 cards gain face
+    rules text (Notes: 1,011).
+  - The build's dimension recreate also runs under `limit`; a partial dev build after an upgrade
+    leaves only the first `limit` cards indexed, as any first build does.
+- **Hermetic eval (35 cards), observed with the fix:** Midnight Reaper 5 / 3 / 5 (bars 7 / 4 / 7),
+  Azcanta's back-face query 1 (bar 5), existing 12 queries 12/12 (ranks 1, 1, 2, 1, 1, 1, 1, 1, 1,
+  4, 1, 1); `find_similar_cards("Midnight Reaper")` top 10 has Dark Prophecy 3rd and Morbid
+  Opportunist 5th and no non-game card; the Zombie Knight seed answers `not_found`. **Baseline
+  code (`9ff3718`) on the same corpus**, non-game cards in as master has them: Midnight Reaper
+  13 / 6 / 12, Azcanta 17, existing 12 at 11/12 (Sol Ring 7th), Rofellos, Card Draw and Zombie
+  Knight in every query's results and Zombie Knight 3rd among Midnight Reaper's alternatives.
+  BUG-10 holds: 12/12 against 11/12.
+- **BUG-09/16 proof, rank and non-game cases (the harness runs `-m "not integration"`, so it cannot
+  cover them):** a `git worktree` at `baseline_revision` with the new `test_rag_eval.py` copied in,
+  `uv run pytest -m integration tests/integration/search/test_rag_eval.py -rA`:
+  `FAILED ...::test_close_match_ranks_at_or_above_its_bar[step-1]`, `[step-2-black-3-drops]`,
+  `[step-3]`, `[back-face-only]`, `FAILED ...::test_no_query_and_no_seed_returns_a_non_game_card`;
+  `PASSED` the three existing cases; `5 failed, 3 passed, 1 deselected in 3.79s`.
+- **BUG-16 proof, unit and helper tests:** tree staged, fixes planted out in two runs, restored with
+  `git checkout --` and checked with `git diff --exit-code` (clean both times). Green control first:
+  `full suite (-m 'not integration'): 4132 collected, 0 failed, exit 0`.
+  - Run 1 (non-game skip in `_process_chunk` off; `is_non_game_card` ignoring legalities;
+    `card_rules_text` returning only the top-level text; `encode_query` without the instruction):
+    `full suite (-m 'not integration'): 4132 collected, 11 failed, 0 errored, exit 1`, the 11 being
+    exactly the expected: `test_build_leaves_non_game_cards_out`,
+    `test_plain_build_removes_a_non_game_card_the_index_already_holds`,
+    `test_is_non_game_card[Conspiracy-legalities14-False]`,
+    `test_is_non_game_card[Token Creature \u2014 Construct-legalities15-False]`,
+    `test_card_rules_text_prefers_the_card_text_then_joins_the_faces`,
+    `test_multi_faced_card_embeds_its_face_text` (`test_index_builder.py`);
+    `test_encode_query_sends_the_search_instruction_and_documents_go_without_it`
+    (`test_embedder.py`); `test_never_returns_a_non_game_card`,
+    `test_build_search_index_reports_the_non_game_cards_it_left_out`
+    (`test_semantic_search_tool.py`); `test_a_non_game_card_is_never_an_alternative`,
+    `test_a_non_game_seed_answers_not_found_with_the_seed_echoed` (`test_find_similar_tool.py`).
+  - Run 2 (`content_hash` of the text alone; the dimension recreate off; `index_is_stale` always
+    false): `full suite (-m 'not integration'): 4132 collected, 6 failed, 0 errored, exit 1`, harness
+    exit 0: `test_content_hash_names_the_model_and_dimension`,
+    `test_plain_build_reembeds_every_card_after_a_model_change`,
+    `test_plain_build_recreates_an_index_of_another_dimension` (`test_index_builder.py`),
+    `test_index_is_stale_only_for_another_dimension` (`test_query.py`), and both tools'
+    `test_index_unavailable_when_the_index_holds_an_older_models_vectors`.
+- **Real database (BUG-12/13), on the scratch copy `after.db` of `base.db` (384-dim index), never
+  the live `cards.db`:** before the build, both tools answered `index_unavailable` with the
+  older-model message and loaded no model. A plain `build_search_index` (no `rebuild`) logged
+  "Recreating card_vec: it holds 384-dim vectors ...", embedded 35,322 cards, excluded 4,241, in
+  **1,587 s (26.5 min, 24.9 cards/s)**; the machine also ran this plan's unit tests and the
+  baseline eval for part of it, so an idle build is a little faster. A second plain build: 0
+  embedded, 35,322 skipped, 4,241 excluded, 1.5 s. The table above is the tools' answers (ranks up
+  to 50) completed past 50 by a brute-force L2 rank over every stored vector with the tools'
+  filters and oracle de-dup (`full_ranks.py`; it agrees with the tools inside 50). No non-game card
+  in S1-S3, S4's top 10, or any eval-12 or face-query result.
+- **Risk to read before merging (real database, eval 12):** four of the existing queries rank
+  their card *lower* than before on the real database: Divination 20th → 140th for "draw cards",
+  Wrath of God 31st → 36th, Serra Angel 26th → 37th, Sol Ring 3,907th → 6,332nd. Bolt, Counterspell,
+  Llanowar Elves, Birds of Paradise and Giant Growth rank higher; Murder stays 1st. The hermetic
+  eval (BUG-10) does not regress, and the bars of BUG-02..04 are met, but the decision note "no
+  eval case regresses" was measured on the pool, not on these real-database ranks; Brad's call.
 
 ## Plan Change Log
 

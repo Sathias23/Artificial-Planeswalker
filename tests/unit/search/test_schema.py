@@ -20,6 +20,7 @@ from src.search.schema import (
     EMBEDDING_COL,
     MANA_VALUE_COL,
     METADATA_COLS,
+    stored_embedding_dim,
 )
 
 _INSERT_SQL = (
@@ -30,7 +31,7 @@ _INSERT_SQL = (
 
 
 def _basis_vector(index: int) -> list[float]:
-    """A deterministic, well-separated 384-dim vector: a one-hot at ``index``.
+    """A deterministic, well-separated ``EMBEDDING_DIM`` vector: a one-hot at ``index``.
 
     Two distinct basis vectors are L2-distance ``sqrt(2)`` apart and a query equal to one of
     them has distance 0 to it, so nearest-neighbour assertions are stable.
@@ -127,7 +128,7 @@ def test_table_shape_has_text_key_and_metadata_columns(tmp_path) -> None:
 
 
 def test_insert_and_plain_knn_returns_nearest(tmp_path) -> None:
-    """AC5: inserting ≥3 distinct 384-dim vectors and a plain KNN returns the nearest card_id."""
+    """AC5: inserting ≥3 distinct ``EMBEDDING_DIM`` vectors, a plain KNN returns the nearest."""
     factory = ConnectionFactory(db_path=str(tmp_path / "cards.db"))
     conn = factory.get_connection()
     create_card_vec_table(conn)
@@ -212,5 +213,24 @@ def test_drop_card_vec_table_is_idempotent(tmp_path) -> None:
     conn = factory.get_connection()
 
     drop_card_vec_table(conn)  # never created — must not raise
+
+    factory.close()
+
+
+def test_stored_embedding_dim_reads_the_declared_dimension(tmp_path) -> None:
+    """The dimension comes from the stored DDL: ``None`` with no table, the declared ``N`` else."""
+    factory = ConnectionFactory(db_path=str(tmp_path / "cards.db"))
+    conn = factory.get_connection()
+    assert stored_embedding_dim(conn) is None
+
+    create_card_vec_table(conn)
+    assert stored_embedding_dim(conn) == EMBEDDING_DIM
+
+    drop_card_vec_table(conn)
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {CARD_VEC_TABLE} USING vec0("
+        f"{CARD_ID_COL} TEXT PRIMARY KEY, {EMBEDDING_COL} float[384])"
+    )
+    assert stored_embedding_dim(conn) == 384
 
     factory.close()

@@ -46,6 +46,7 @@ from src.mcp_server.tools.messages import (
     COLLECTION_NOT_IMPORTED_MESSAGE,
     DATABASE_NOT_INITIALIZED_MESSAGE,
     INDEX_NOT_BUILT_MESSAGE,
+    INDEX_STALE_MESSAGE,
     ambiguous_lookup_message,
     owned_note,
     semantic_cap_note,
@@ -57,6 +58,7 @@ from src.search.query import (
     get_card_vector,
     hybrid_search,
     index_is_populated,
+    index_is_stale,
     is_database_initialized,
 )
 
@@ -98,9 +100,11 @@ class SimilarCardsResult(BaseModel):
     Attributes:
         status: ``ok`` (``cards`` populated), ``empty`` (seed resolved/indexed but nothing survived
             the filters/exclusion), ``invalid`` (a parameter failed validation), ``not_found`` (the
-            seed matched no card, or matched a card that isn't in the semantic index yet), or
+            seed matched no card, or matched a card that isn't in the semantic index: a non-game
+            card, which the index leaves out, or a card added since the last build), or
             ``ambiguous`` (the name matched multiple distinct Oracle cards — see ``matches``),
-            ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet),
+            ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet, or
+            was built by an older embedding model),
             ``database_not_initialized`` (no card data yet), ``collection_not_imported`` (asked
             for ``include_owned`` or ``owned_only`` with no collection imported — run
             ``import_collection``; no cards and no seed), or ``error`` (the card database or the
@@ -402,6 +406,9 @@ def find_similar_cards(
     # build-the-index hint instead so the skills suite stays graceful (G3).
     if not index_is_populated(conn):
         return SimilarCardsResult(status="index_unavailable", message=INDEX_NOT_BUILT_MESSAGE)
+    # An older model's vectors are not comparable with what the next build writes: rebuild first.
+    if index_is_stale(conn):
+        return SimilarCardsResult(status="index_unavailable", message=INDEX_STALE_MESSAGE)
 
     # Before the seed resolves: an answer that cannot read the collection names no seed.
     state = collection_state_on_connection(conn) if include_owned or owned_only else None
@@ -437,8 +444,10 @@ def find_similar_cards(
             status="not_found",
             seed=seed.summary,
             message=(
-                f"Found '{seed.summary.name}' but it isn't in the semantic index yet, so similar "
-                f"cards can't be computed.{seed_note}"
+                f"Found '{seed.summary.name}' but it isn't in the semantic index, so similar cards "
+                "can't be computed. Non-game cards (tokens, emblems, memorabilia, Vanguard, "
+                "planes, schemes and the like) are never indexed; any other card is indexed by "
+                f"the next `build_search_index`.{seed_note}"
             ),
             collection_imported_at=imported_at,
         )

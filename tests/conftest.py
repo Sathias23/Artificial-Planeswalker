@@ -33,7 +33,7 @@ def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     * ``CARDS_DATABASE_URL`` is removed, since an exported URL outranks the data dir;
     * ``FASTEMBED_CACHE_DIR`` is pinned to the persistent model cache
       (:data:`tests.fixtures.real_data.MODEL_CACHE_DIR`). The model is a download cache, not
-      operator data, and isolating it would re-download ~80 MB per test.
+      operator data, and isolating it would re-download ~210 MB per test.
 
     A test (or a fixture it requests) that sets any of these itself still wins: autouse fixtures
     set up first. Module-scoped fixtures set up before this one, so none may resolve a default

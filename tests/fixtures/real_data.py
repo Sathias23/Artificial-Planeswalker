@@ -4,7 +4,7 @@ The root ``isolated_data_dir`` fixture points every test at its own ``tmp_path``
 test body runs, ``src.paths`` no longer resolves the developer's directories. Two things still need
 them, and this module is the one place they are named:
 
-* the fastembed model cache, pinned (not isolated) because the ~80 MB ONNX model is a download
+* the fastembed model cache, pinned (not isolated) because the ~210 MB ONNX model is a download
   cache rather than operator data, and AGENTS.md requires a persistent path for it;
 * the real ``cards.db``, which the assessment benchmark opens read-only and immutable.
 

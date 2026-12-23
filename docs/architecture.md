@@ -71,7 +71,7 @@ Each later phase gets its own spec → plan → implementation cycle.
 | # | Decision | Choice | Rationale |
 |---|----------|--------|-----------|
 | D1 | Server language / reuse | **Python + FastMCP, reuse `src/data` + `src/logic`** | Keeps all tested domain logic; Letta (Python) integrates naturally later. |
-| D2 | RAG stack | **`sqlite-vec` + local `bge-small-en-v1.5` (via `fastembed`)** | One SQLite file; offline; no API key/cost; relational filters compose with vector hits in one query. |
+| D2 | RAG stack | **`sqlite-vec` + local `bge-base-en-v1.5` (via `fastembed`)** | One SQLite file; offline; no API key/cost; relational filters compose with vector hits in one query. |
 | D3 | Existing agent + UI | **Archive to `legacy/`** | Superseded by Claude Code / Electron; kept as wiring/prompt reference, out of active build. |
 | D4 | Skills granularity | **Focused suite** (orchestrator + a few capability skills) | Skills encode judgment & cross-tool workflows, not tool restatements. |
 | D5 | Server statefulness | **Stateless per call** — format/games are tool params; "active deck" tracked by the client | Clean for multiple consumers and HTTP transport later. |
@@ -125,9 +125,9 @@ Each tool call is self-contained, which is what makes multiple concurrent client
 ## 6. RAG / Semantic Search
 
 - **Storage:** a `sqlite-vec` virtual table (`card_vec`) in the *same* SQLite file as the relational data, keyed by `card_id`. Relational rows and vectors are JOIN-able.
-- **Embeddings:** `bge-small-en-v1.5` (384-dim) via **`fastembed`** (ONNX runtime — no PyTorch). Loaded locally; ~millisecond query embedding on CPU.
-- **Embedded text per card:** composite of `name + type_line + mana_cost + oracle_text + keywords`.
-- **Index build:** `scripts/build_card_embeddings.py` — one-time batch over ~60k cards, **idempotent**, and **incremental** on future Scryfall imports (embeds only new/changed cards, detected by a content hash; a hash-unchanged card whose colours or mana value drifted gets its filter metadata refreshed in place without re-embedding).
+- **Embeddings:** `bge-base-en-v1.5` (768-dim) via **`fastembed`** (ONNX runtime — no PyTorch). Loaded locally; a query is embedded with bge's search instruction in front, card text without it. (`bge-small-en-v1.5`, 384-dim, until backlog bug 15.)
+- **Embedded text per card:** composite of `name + type_line + mana_cost + oracle_text + keywords`; a multi-faced card with no top-level rules text uses its faces' rules text. Non-game cards (a Card, Token, Vanguard, Hero, Emblem, Scheme, Plane, Phenomenon, Conspiracy or Dungeon type word on any face, and legal in no format) are not indexed.
+- **Index build:** `scripts/build_card_embeddings.py` — one-time batch over ~60k cards, **idempotent**, and **incremental** on future Scryfall imports (embeds only new/changed cards, detected by a content hash that also names the model and dimension, so a model change re-embeds every card on a plain build and an index of another dimension is recreated; a hash-unchanged card whose colours or mana value drifted gets its filter metadata refreshed in place without re-embedding).
 - **Hybrid query path:** `semantic_search_cards` embeds the query → top-K nearest vectors → optional JOIN against relational predicates (format-legal, colors, MV range). Example served by one call: *"semantically like Glorybringer, Standard-legal red 4-drops."* `find_similar_cards` uses the same path seeded by a card's stored vector.
 
 ---
@@ -171,4 +171,4 @@ The UI from the approved mockup: deck columns grouped by mana value, mana-curve 
 - **`sqlite-vec` packaging on Windows** — confirm the extension loads cleanly with the project's SQLite build under `uv`; have a fallback (bundled binary vs. pip wheel) ready.
 - **Embedding text composition** — `oracle_text` heavy cards vs. vanilla creatures may need weighting; validate with the RAG sanity eval and tune the composite if recall is poor.
 - **Core/agent coupling surface** — the exact extent of the `core` facade (D1 drift toward option C) is unknown until we move `src/agent` and see what `src/data`/`src/logic` import. Handle incrementally.
-- **Index build time/footprint** — 60k embeddings at 384-dim is modest, but confirm batch throughput and on-disk size are acceptable for the one-time build and incremental updates.
+- **Index build time/footprint** — 60k embeddings at 768-dim is modest, but confirm batch throughput and on-disk size are acceptable for the one-time build and incremental updates.

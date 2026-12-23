@@ -149,6 +149,11 @@ against `src/mcp_server/` ground truth.)
 | `list_decks` | `format?` | `ok` (`decks[]`) · `empty` · `error` |
 | `load_deck` | `deck_id` | `ok` (`deck` + cards) · `not_found` · `error` |
 
+**Non-game cards are left out of semantic search:** `semantic_search_cards` and `find_similar_cards`
+never return tokens, emblems, memorabilia, Vanguard, planes, schemes, conspiracies or dungeons
+(cards legal in no format), and such a seed answers `not_found` with `seed` populated;
+`search_cards` and `lookup_card_by_name` still find them.
+
 **Stateless contract (D5 — non-negotiable):** the server holds **no** state. Pass `format`/`games` on
 **every** call that accepts them, and track the active `deck_id` yourself. There is no remembered format
 or "active deck."

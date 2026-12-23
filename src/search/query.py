@@ -42,12 +42,14 @@ import sqlite_vec
 from numpy.typing import NDArray
 
 from src.data.import_state import is_import_in_progress_sync
+from src.search.embedder import EMBEDDING_DIM
 from src.search.schema import (
     CARD_ID_COL,
     CARD_VEC_TABLE,
     COLOR_COLS,
     EMBEDDING_COL,
     MANA_VALUE_COL,
+    stored_embedding_dim,
 )
 
 logger = logging.getLogger(__name__)
@@ -218,8 +220,9 @@ def get_card_vector(conn: sqlite3.Connection, card_id: str) -> NDArray[np.float3
         card_id: The Scryfall printing UUID (``cards.id`` = ``card_vec.card_id``) to read.
 
     Returns:
-        The stored 384-dim ``float32`` embedding, or ``None`` if the ``card_id`` has no row in
-        ``card_vec`` (i.e. the card is not in the semantic index yet — the "not indexed" signal
+        The stored ``EMBEDDING_DIM``-length ``float32`` embedding, or ``None`` if the
+        ``card_id`` has no row in ``card_vec`` (the card is not in the semantic index: a non-game
+        card, or one added since the last build — the "not indexed" signal
         ``find_similar_cards`` surfaces as a graceful result).
 
     Raises:
@@ -230,7 +233,7 @@ def get_card_vector(conn: sqlite3.Connection, card_id: str) -> NDArray[np.float3
         >>> conn = ConnectionFactory(db_path="./data/cards.db").get_connection()
         >>> vec = get_card_vector(conn, "a1b2c3d4-...")  # doctest: +SKIP
         >>> vec.shape  # doctest: +SKIP
-        (384,)
+        (768,)
     """
     row = conn.execute(
         f"SELECT {EMBEDDING_COL} FROM {CARD_VEC_TABLE} WHERE {CARD_ID_COL} = ?",
@@ -269,6 +272,26 @@ def index_is_populated(conn: sqlite3.Connection) -> bool:
         return False
     populated = conn.execute(f"SELECT EXISTS(SELECT 1 FROM {CARD_VEC_TABLE})").fetchone()
     return bool(populated[0])
+
+
+def index_is_stale(conn: sqlite3.Connection) -> bool:
+    """Return whether ``card_vec`` was built by an older embedding model (another dimension).
+
+    An install upgraded to a new model but not yet rebuilt still holds the old model's vectors,
+    and a KNN of a new-model query against them fails inside sqlite-vec (the dimensions differ).
+    The search tools check this after :func:`index_is_populated` and answer a "run
+    ``build_search_index``" status instead; the next build recreates the table. Reads only the
+    table's DDL, never a vector.
+
+    Args:
+        conn: A ``sqlite3.Connection`` on the card database.
+
+    Returns:
+        ``True`` if ``card_vec`` exists and declares a dimension other than
+        :data:`~src.search.embedder.EMBEDDING_DIM`; ``False`` when it matches or is absent.
+    """
+    stored = stored_embedding_dim(conn)
+    return stored is not None and stored != EMBEDDING_DIM
 
 
 def is_database_initialized(conn: sqlite3.Connection) -> bool:
@@ -340,8 +363,8 @@ def hybrid_search(
             :class:`~src.search.connection.ConnectionFactory` (sqlite-vec loaded). Must also see
             the ``cards`` table — guaranteed by the single-file topology (``card_vec`` and
             ``cards`` share one DB file).
-        query_vector: A 384-dim query embedding (``float32`` ndarray or a float sequence);
-            serialized via ``sqlite_vec.serialize_float32``.
+        query_vector: An ``EMBEDDING_DIM``-length query embedding (``float32`` ndarray or a
+            float sequence); serialized via ``sqlite_vec.serialize_float32``.
         limit: Maximum number of de-duplicated hits to return (default 10).
         over_fetch_k: The first KNN's ``k`` (default 200), the initial window; a short, full
             window is retried once at :data:`MAX_OVER_FETCH_K`. Clamped to that cap, so no KNN
@@ -379,7 +402,7 @@ def hybrid_search(
     Example:
         >>> from src.search import ConnectionFactory, get_embedder
         >>> conn = ConnectionFactory(db_path="./data/cards.db").get_connection()
-        >>> vec = get_embedder().encode("semantically like Glorybringer")
+        >>> vec = get_embedder().encode_query("semantically like Glorybringer")
         >>> hits = hybrid_search(conn, vec, limit=5, colors=["R"], format_legal="standard")
         >>> [h.name for h in hits]  # doctest: +SKIP
         ['Glorybringer', ...]

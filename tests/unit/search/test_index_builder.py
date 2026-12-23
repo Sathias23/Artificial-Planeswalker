@@ -15,18 +15,22 @@ import pytest
 import sqlite_vec
 from numpy.typing import NDArray
 
+import src.search.index_builder as index_builder_module
 from src.search import (
     ConnectionFactory,
     build_card_embeddings,
+    card_rules_text,
     clear_card_embedding_meta,
     compose_card_text,
     content_hash,
     create_card_vec_table,
     drop_card_vec_table,
     get_embedder,
+    is_non_game_card,
+    stored_embedding_dim,
     strip_reminder_text,
 )
-from src.search.embedder import reset_embedder
+from src.search.embedder import EMBEDDING_DIM, reset_embedder
 from src.search.query import hybrid_search
 from src.search.schema import (
     CARD_EMBEDDING_META_TABLE,
@@ -36,6 +40,8 @@ from src.search.schema import (
     CONTENT_HASH_COL,
     EMBEDDING_COL,
     MANA_VALUE_COL,
+    METADATA_COLS,
+    create_card_embedding_meta_table,
 )
 from tests.fixtures.embedder import FakeEmbedder
 
@@ -43,9 +49,9 @@ from tests.fixtures.embedder import FakeEmbedder
 def _make_factory(tmp_path) -> ConnectionFactory:
     """Build a ConnectionFactory on a tmp DB and create a minimal ``cards`` read-table on it.
 
-    Carries the builder's read columns plus the three ``hybrid_search`` JOINs for its
-    ``CardHit`` (``oracle_id``, ``rarity``, ``set_code``), so the same table serves both the
-    build and a real filtered search over the result.
+    Carries the builder's read columns (``card_faces`` and ``legalities`` among them) plus the
+    three ``hybrid_search`` JOINs for its ``CardHit`` (``oracle_id``, ``rarity``, ``set_code``),
+    so the same table serves both the build and a real filtered search over the result.
     """
     factory = ConnectionFactory(db_path=str(tmp_path / "cards.db"))
     conn = factory.get_connection()
@@ -53,7 +59,7 @@ def _make_factory(tmp_path) -> ConnectionFactory:
         "CREATE TABLE cards ("
         "id TEXT PRIMARY KEY, name TEXT NOT NULL, type_line TEXT, mana_cost TEXT, "
         "oracle_text TEXT, keywords TEXT, colors TEXT, cmc REAL, "
-        "oracle_id TEXT NOT NULL, rarity TEXT, set_code TEXT, card_faces TEXT)"
+        "oracle_id TEXT NOT NULL, rarity TEXT, set_code TEXT, card_faces TEXT, legalities TEXT)"
     )
     conn.commit()
     return factory
@@ -70,15 +76,18 @@ def _seed_card(
     keywords: list[str] | None = None,
     colors: list[str] | None = None,
     cmc: float = 1.0,
+    legalities: dict[str, str] | None = None,
+    card_faces: list[dict[str, str]] | None = None,
 ) -> None:
-    """Insert one synthetic card. ``keywords``/``colors`` stored as JSON text (``None`` → NULL).
+    """Insert one synthetic card. JSON columns are stored as JSON text (``None`` → NULL).
 
     ``oracle_id`` is the card id itself (one printing per oracle), so ``hybrid_search``'s
     oracle de-dup keeps every seeded card.
     """
     conn.execute(
         "INSERT INTO cards (id, name, type_line, mana_cost, oracle_text, keywords, colors, cmc, "
-        "oracle_id, rarity, set_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "oracle_id, rarity, set_code, legalities, card_faces) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             card_id,
             name,
@@ -91,6 +100,8 @@ def _seed_card(
             f"oracle-{card_id}",
             "common",
             "TST",
+            json.dumps(legalities) if legalities is not None else None,
+            json.dumps(card_faces) if card_faces is not None else None,
         ),
     )
     conn.commit()
@@ -558,6 +569,255 @@ def test_null_keywords_and_colors_coerce_to_empty(tmp_path) -> None:
 
     assert stats.embedded_new == 1
     assert _metadata_row(conn, "id-null") == (5, 0, 0, 0, 0, 0)  # no colour flags set
+
+    factory.close()
+
+
+# --- Non-game cards are left out of the index (BUG-05..07) --------------------------------
+
+_NOT_LEGAL = {"standard": "not_legal", "vintage": "not_legal"}
+
+
+@pytest.mark.parametrize(
+    ("type_line", "legalities", "expected"),
+    [
+        ("Token Creature — Zombie Knight", _NOT_LEGAL, True),
+        ("Card", _NOT_LEGAL, True),
+        ("Vanguard", _NOT_LEGAL, True),
+        ("Hero — Warrior", _NOT_LEGAL, True),
+        ("Emblem — Jace", _NOT_LEGAL, True),
+        ("Ongoing Scheme", _NOT_LEGAL, True),
+        ("Plane — Ravnica", _NOT_LEGAL, True),
+        ("Phenomenon", _NOT_LEGAL, True),
+        ("Conspiracy", _NOT_LEGAL, True),
+        ("Dungeon", _NOT_LEGAL, True),
+        # A type word on the second face counts as much as one on the first.
+        ("Instant // Card", _NOT_LEGAL, True),
+        # Legalities absent read as "legal nowhere".
+        ("Token Artifact — Treasure", None, True),
+        # Whole words only: Planeswalker is not Plane, and subtypes after the dash never count.
+        ("Legendary Planeswalker — Jace", _NOT_LEGAL, False),
+        ("Creature — Card Shark", _NOT_LEGAL, False),
+        # BUG-07: a card any format lets you play is never non-game, whatever its type line says.
+        ("Conspiracy", {"vintage": "restricted"}, False),
+        ("Token Creature — Construct", {"legacy": "legal"}, False),
+        # Legal nowhere but no non-game type word (an Un-set or Attraction card): it stays in.
+        ("Artifact — Attraction", _NOT_LEGAL, False),
+        ("Creature — Elf", _NOT_LEGAL, False),
+    ],
+)
+def test_is_non_game_card(
+    type_line: str, legalities: dict[str, str] | None, expected: bool
+) -> None:
+    """Non-game iff a non-game type word before the dash on any face and legal in no format."""
+    raw = json.dumps(legalities) if legalities is not None else None
+    assert is_non_game_card(type_line, raw) is expected
+
+
+def test_is_non_game_card_reads_a_json_null_as_legal_nowhere() -> None:
+    assert is_non_game_card("Token Creature — Spirit", "null") is True
+    assert is_non_game_card(None, None) is False
+
+
+def test_build_leaves_non_game_cards_out(tmp_path) -> None:
+    """A non-game card is counted excluded and never embedded; a game card beside it is."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    fake = FakeEmbedder()
+    _seed_card(conn, "id-game", name="Midnight Reaper", legalities={"modern": "legal"})
+    _seed_card(
+        conn,
+        "id-token",
+        name="Zombie Knight",
+        type_line="Token Creature — Zombie Knight",
+        legalities=_NOT_LEGAL,
+    )
+    _seed_card(conn, "id-vanguard", name="Rofellos", type_line="Vanguard", legalities=_NOT_LEGAL)
+
+    stats = build_card_embeddings(conn, fake)
+
+    assert (stats.processed, stats.embedded_new, stats.excluded) == (3, 1, 2)
+    assert fake.total_embedded == 1
+    stored = {row[0] for row in conn.execute(f"SELECT {CARD_ID_COL} FROM {CARD_VEC_TABLE}")}
+    assert stored == {"id-game"}
+    assert "2 non-game excluded" in stats.summary()
+
+    # A re-run leaves them out again, embedding nothing.
+    again = build_card_embeddings(conn, fake)
+    assert (again.skipped, again.excluded, fake.total_embedded) == (1, 2, 1)
+
+    factory.close()
+
+
+def test_plain_build_removes_a_non_game_card_the_index_already_holds(tmp_path) -> None:
+    """BUG-13: an index built before the rule loses the card's vector and hash on a plain build.
+
+    The prior index is the one the old builder would have written: every card embedded, the
+    token included. The build runs with the first-run import marker set, which skips the prune,
+    so the removal is shown to come from the classification, not the orphan sweep.
+    """
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    fake = FakeEmbedder()
+    _seed_card(conn, "id-game", name="Midnight Reaper", legalities={"modern": "legal"})
+    _seed_card(
+        conn,
+        "id-token",
+        name="Zombie Knight",
+        type_line="Token Creature — Zombie Knight",
+        legalities={"modern": "legal"},  # legal for now, so the first build indexes it
+    )
+    build_card_embeddings(conn, fake)
+    assert _vec_count(conn) == 2
+
+    conn.execute(
+        "UPDATE cards SET legalities = ? WHERE id = ?", (json.dumps(_NOT_LEGAL), "id-token")
+    )
+    # The first-run import marker, set: the prune is skipped while it is.
+    conn.execute("CREATE TABLE import_state (id INTEGER PRIMARY KEY, in_progress INTEGER)")
+    conn.execute("INSERT INTO import_state VALUES (1, 1)")
+    conn.commit()
+    stats = build_card_embeddings(conn, fake)
+
+    assert stats.excluded == 1
+    assert stats.pruned == 0
+    assert {row[0] for row in conn.execute(f"SELECT {CARD_ID_COL} FROM {CARD_VEC_TABLE}")} == {
+        "id-game"
+    }
+    meta_ids = {
+        row[0] for row in conn.execute(f"SELECT {CARD_ID_COL} FROM {CARD_EMBEDDING_META_TABLE}")
+    }
+    assert meta_ids == {"id-game"}
+
+    factory.close()
+
+
+# --- Multi-faced cards embed their face text (BUG-08) -------------------------------------
+
+_AZCANTA_FACES = [
+    {
+        "name": "Search for Azcanta",
+        "oracle_text": "At the beginning of your upkeep, surveil 1.",
+    },
+    {"name": "Azcanta, the Sunken Ruin", "oracle_text": ""},
+    {
+        "name": "Azcanta, the Sunken Ruin",
+        "oracle_text": "{2}{U}, {T}: Look at the top four cards of your library.",
+    },
+]
+
+
+def test_card_rules_text_prefers_the_card_text_then_joins_the_faces() -> None:
+    faces = json.dumps(_AZCANTA_FACES)
+    assert card_rules_text("Flying", faces) == "Flying"
+    assert card_rules_text("", faces) == (
+        "At the beginning of your upkeep, surveil 1.\n"
+        "{2}{U}, {T}: Look at the top four cards of your library."
+    )
+    assert card_rules_text(None, faces) == card_rules_text("", faces)
+    assert card_rules_text("", "null") == ""
+    assert card_rules_text("", None) == ""
+    assert card_rules_text("", json.dumps([{"name": "Art Card"}])) == ""
+
+
+def test_multi_faced_card_embeds_its_face_text(tmp_path) -> None:
+    """A card with no top-level rules text is embedded with its faces' text, so a query
+    describing its back face lands on it."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    fake = FakeEmbedder()
+    name = "Search for Azcanta // Azcanta, the Sunken Ruin"
+    type_line = "Legendary Enchantment // Legendary Land"
+    _seed_card(
+        conn,
+        "id-azcanta",
+        name=name,
+        type_line=type_line,
+        mana_cost="",
+        oracle_text="",
+        card_faces=_AZCANTA_FACES,
+        legalities={"modern": "legal"},
+    )
+    build_card_embeddings(conn, fake)
+
+    face_text = card_rules_text("", json.dumps(_AZCANTA_FACES))
+    expected = compose_card_text(name, type_line, "", face_text, [])
+    stored_hash = conn.execute(
+        f"SELECT {CONTENT_HASH_COL} FROM {CARD_EMBEDDING_META_TABLE} WHERE {CARD_ID_COL} = ?",
+        ("id-azcanta",),
+    ).fetchone()[0]
+    assert stored_hash == content_hash(expected)
+    assert "Look at the top four cards" in expected
+    rows = _knn(conn, fake.encode(expected), k=1)
+    assert rows[0] == ("id-azcanta", pytest.approx(0.0, abs=1e-6))
+
+    factory.close()
+
+
+# --- The model is part of the hash; an older model's index is recreated (BUG-14, B6-D3 a) --
+
+
+def test_content_hash_names_the_model_and_dimension(monkeypatch) -> None:
+    text = compose_card_text("Bolt", "Instant", "{R}", "Deal 3 damage.", [])
+    current = content_hash(text)
+    monkeypatch.setattr(index_builder_module, "MODEL_NAME", "BAAI/bge-small-en-v1.5")
+    assert content_hash(text) != current
+    monkeypatch.undo()
+    monkeypatch.setattr(index_builder_module, "EMBEDDING_DIM", 384)
+    assert content_hash(text) != current
+
+
+def test_plain_build_reembeds_every_card_after_a_model_change(tmp_path, monkeypatch) -> None:
+    """A swap that keeps the dimension: the stored hashes name the old model, so a plain build
+    (no rebuild) re-embeds every card instead of skipping them."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    fake = FakeEmbedder()
+    for i in range(3):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+    with monkeypatch.context() as mp:
+        mp.setattr(index_builder_module, "MODEL_NAME", "an-older-model")
+        build_card_embeddings(conn, fake)
+
+    stats = build_card_embeddings(conn, fake)
+
+    assert (stats.embedded_changed, stats.skipped) == (3, 0)
+    assert _vec_count(conn) == 3
+
+    factory.close()
+
+
+def test_plain_build_recreates_an_index_of_another_dimension(tmp_path) -> None:
+    """BUG-14: an index of an older model's 384-dim vectors is recreated at ``EMBEDDING_DIM``,
+    and every card is embedded into it as new."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    for i in range(3):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+    # The table and hashes as the 384-dim model left them.
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {CARD_VEC_TABLE} USING vec0({CARD_ID_COL} TEXT PRIMARY KEY, "
+        f"{EMBEDDING_COL} float[384], " + ", ".join(f"{col} integer" for col in METADATA_COLS) + ")"
+    )
+    create_card_embedding_meta_table(conn)
+    for i in range(3):
+        conn.execute(
+            f"INSERT INTO {CARD_VEC_TABLE} VALUES (?, ?, 1, 0, 0, 0, 0, 0)",
+            (f"id-{i}", sqlite_vec.serialize_float32([0.0] * 384)),
+        )
+        conn.execute(
+            f"INSERT INTO {CARD_EMBEDDING_META_TABLE} VALUES (?, ?)", (f"id-{i}", "old-hash")
+        )
+    conn.commit()
+    assert stored_embedding_dim(conn) == 384
+
+    stats = build_card_embeddings(conn, FakeEmbedder())
+
+    assert stored_embedding_dim(conn) == EMBEDDING_DIM
+    assert (stats.embedded_new, stats.embedded_changed, stats.skipped) == (3, 0, 0)
+    assert _vec_count(conn) == 3
+    vector = conn.execute(f"SELECT {EMBEDDING_COL} FROM {CARD_VEC_TABLE} LIMIT 1").fetchone()[0]
+    assert len(vector) == EMBEDDING_DIM * 4  # float32
 
     factory.close()
 

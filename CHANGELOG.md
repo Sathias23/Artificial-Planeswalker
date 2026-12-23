@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Meaning-based searches rank close matches first and leave out non-game cards.**
+  `semantic_search_cards` and `find_similar_cards` ranked cards that match a request loosely above
+  ones that match it closely: Midnight Reaper, which does exactly what "draws cards when creatures
+  die" asks, ranked 1,832nd for it, below a Vanguard card and a memorabilia "Card Draw". The
+  semantic index now uses the larger `bge-base-en-v1.5` embedding model (768 dimensions, a ~210 MB
+  download on the next build) and embeds a search query with the model's search instruction; a
+  multi-faced card whose rules text lives only on its faces is embedded with that text; and
+  non-game cards (tokens, emblems, memorabilia, Vanguard, planes, schemes, conspiracies, dungeons
+  and the like: a card legal in no format with one of those type words) are left out, so neither
+  tool returns them, and one given to `find_similar_cards` as the seed answers `not_found`.
+  `search_cards` and `lookup_card_by_name` still find them. On the real card database Midnight
+  Reaper now ranks 24th for that query, 5th among black three-drops and 27th for "Whenever a
+  creature you control dies, draw a card". `build_search_index` reports the left-out cards in a new
+  `cards_excluded` field.
+- **After upgrading, run `build_search_index` once** (or
+  `uv run python scripts/build_card_embeddings.py`); no `rebuild` is needed. The index's content
+  hash now names the embedding model, so this plain build recreates the index and re-embeds every
+  card: about 26 minutes for the 35,322 cards on the maintainer's machine (1,587 s), plus the model
+  download. Until it has run, both semantic tools answer `index_unavailable` and say the index was
+  built by an older embedding model; the other tools are unaffected.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

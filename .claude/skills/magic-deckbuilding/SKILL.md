@@ -121,6 +121,11 @@ the intent:
 - **Hard, exact filters** (precise type/keyword/CMC/rarity constraints, or as the fallback when the
   semantic index is unavailable) → `mcp__artificial-planeswalker__search_cards`.
 
+**Non-game cards are left out of semantic search:** `semantic_search_cards` and `find_similar_cards`
+never return tokens, emblems, memorabilia, Vanguard, planes, schemes, conspiracies or dungeons
+(cards legal in no format), and such a seed answers `not_found` with `seed` populated;
+`search_cards` and `lookup_card_by_name` still find them.
+
 **Over-fetch deliberately**, then apply the intersection filter yourself — see the next section.
 
 **Cards the user owns.** When the user wants cards from their own collection, set `owned_only` on

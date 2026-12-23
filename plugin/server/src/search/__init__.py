@@ -26,8 +26,10 @@ from src.search.errors import (
 from src.search.index_builder import (
     BuildStatistics,
     build_card_embeddings,
+    card_rules_text,
     compose_card_text,
     content_hash,
+    is_non_game_card,
     strip_reminder_text,
 )
 from src.search.query import CardHit, HybridHits, get_card_vector, hybrid_search
@@ -38,6 +40,7 @@ from src.search.schema import (
     create_card_embedding_meta_table,
     create_card_vec_table,
     drop_card_vec_table,
+    stored_embedding_dim,
 )
 
 __all__ = [
@@ -53,6 +56,7 @@ __all__ = [
     "SearchBackendUnavailableError",
     "VectorExtensionUnavailableError",
     "build_card_embeddings",
+    "card_rules_text",
     "clear_card_embedding_meta",
     "compose_card_text",
     "content_hash",
@@ -62,5 +66,7 @@ __all__ = [
     "get_card_vector",
     "get_embedder",
     "hybrid_search",
+    "is_non_game_card",
+    "stored_embedding_dim",
     "strip_reminder_text",
 ]

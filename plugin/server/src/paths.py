@@ -60,7 +60,7 @@ def database_path() -> Path:
 def fastembed_cache_dir() -> Path:
     """Return the persistent fastembed model cache directory, creating it if absent.
 
-    Lives beside ``cards.db`` under :func:`data_dir` so the ~80 MB ONNX model downloads once and
+    Lives beside ``cards.db`` under :func:`data_dir` so the ~210 MB ONNX model downloads once and
     survives reboots — never fastembed's volatile ``%TEMP%\\fastembed_cache`` default.
 
     Returns:

@@ -167,6 +167,11 @@ against `src/mcp_server/` ground truth and a live dry-run.)
 | `lookup_card_by_name` | `card_name`, `format?`, `games?`, `include_owned?` (the found card's owned count from the imported collection: `owned_count`, 0 if unowned, plus `collection_imported_at`; `ambiguous` candidates carry none) | **`found`** (`card` w/ full `oracle_text`/`type_line`) · `ambiguous` (`matches`) · `not_found` · `database_not_initialized` · `collection_not_imported` (`include_owned` with nothing imported — run `import_collection`; no card) · `error` — success is **`found`**, NOT `ok` |
 | `import_collection` | `path` (the full path to a comma-separated CSV file on this machine whose header names a `Count` and a `Name` column, any order/case; other columns ignored; UTF-8, ≤10 MB) | `ok` (`rows_read`, `cards_stored`, `copies_stored`, `rows_skipped`, `imported_at`; **replaces** the whole stored collection) · `nothing_stored` (no rows, or every row skipped — old collection kept) · `rejected` (`rejected_check`: `missing`/`too_large`/`unreadable`/`not_utf8`/`bad_header`) · `database_not_initialized` · `error` — skipped rows listed (first 50) with `row`, `name`, `reason` (`blank_name`/`unknown_card`/`several_cards`/`bad_count` — a count not a whole number ≥ 1, or too large to store) |
 
+**Non-game cards are left out of semantic search:** `semantic_search_cards` and `find_similar_cards`
+never return tokens, emblems, memorabilia, Vanguard, planes, schemes, conspiracies or dungeons
+(cards legal in no format), and such a seed answers `not_found` with `seed` populated;
+`search_cards` and `lookup_card_by_name` still find them.
+
 **Stateless contract (D5 — non-negotiable):** the server holds **no** state. `analyze_mana_curve` itself
 takes only `deck_id`; any `search_cards`/`semantic_search_cards`/`lookup_card_by_name` you run for fix-it
 candidates **must** carry `format`/`games` every call, and you track the active `deck_id` yourself. There

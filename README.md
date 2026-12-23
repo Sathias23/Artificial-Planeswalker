@@ -359,7 +359,10 @@ Override with `PLANESWALKER_DATA_DIR=/your/path`, or point the engine at any SQL
 
 `semantic_search_cards` and `find_similar_cards` query a [`sqlite-vec`](https://github.com/asg017/sqlite-vec)
 vector table (`card_vec`) in the **same** SQLite file, embedded locally with
-[`fastembed`](https://github.com/qdrant/fastembed) (`bge-small-en-v1.5` — no API key, no network).
+[`fastembed`](https://github.com/qdrant/fastembed) (`bge-base-en-v1.5`, a ~210 MB download on the
+first build — no API key, no network after that). Non-game cards (tokens, emblems, memorabilia,
+Vanguard, planes, schemes and the like, legal in no format) are left out of the index, so neither
+tool returns them; `search_cards` and `lookup_card_by_name` still find them.
 Building it is a separate one-time step (see [Quick start](#quick-start)) — ask your client to run
 the **`build_search_index`** tool, or run it manually:
 
