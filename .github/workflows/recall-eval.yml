@@ -10,8 +10,9 @@ name: Recall eval
 #
 # WHAT IT RUNS. The integration-marked tests in the selection below: the recall sanity eval, the
 # real-model embedder test, the semantic-search tool's ranking test and the index builder's end-to-
-# end test. Each builds its own tmp_path database, so no cards.db is needed. The assessment
-# benchmark (tests/integration/logic/) stays local: it reads the operator's real cards.db.
+# end test. The recall eval includes one owned-only case over a made-up collection. Each builds its
+# own tmp_path database, so no cards.db is needed. The assessment benchmark (tests/integration/
+# logic/) stays local: it reads the operator's real cards.db.
 #
 # WHEN. On a PR or master push that touches the search path, and weekly. The path runs restore the
 # model from a cache keyed on the locked fastembed version. The weekly run deliberately skips the
@@ -39,7 +40,10 @@ on:
       - "src/mcp_server/tools/card_search.py"
       - "src/mcp_server/tools/messages.py"
       - "src/data/import_state.py"
+      - "src/data/models/collection.py"
+      - "src/data/repositories/collection.py"
       - "src/data/schemas/card.py"
+      - "src/data/schemas/collection.py"
       - "src/paths.py"
       - "tests/integration/search/**"
       - "tests/integration/mcp_server/test_semantic_search_tool.py"
@@ -64,7 +68,7 @@ jobs:
   recall:
     name: semantic recall eval (real model)
     runs-on: ubuntu-latest
-    # A cold run is a model download plus five tests (about 15 s locally). The bound turns a
+    # A cold run is a model download plus six tests (about 15 s locally). The bound turns a
     # stalled download or a hung test into a failure instead of the 6-hour default.
     timeout-minutes: 15
     env:

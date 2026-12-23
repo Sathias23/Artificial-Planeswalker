@@ -123,9 +123,14 @@ the intent:
 
 **Over-fetch deliberately**, then apply the intersection filter yourself — see the next section.
 
-**Cards the user owns.** When the user asks about cards they own, or wants advice from their
-collection, call `mcp__artificial-planeswalker__lookup_card_by_name` with `include_owned` set on a
-candidate and read its `owned_count`. If it answers `collection_not_imported`, offer to run
+**Cards the user owns.** When the user wants cards from their own collection, set `owned_only` on
+the search you run (`semantic_search_cards`, `find_similar_cards` or `search_cards`): every result
+is then a card they own, carrying its `owned_count`. To see counts without narrowing the search,
+set `include_owned` instead, or call `mcp__artificial-planeswalker__lookup_card_by_name` with
+`include_owned` on one candidate. If an owned-only semantic search comes back short, retry it
+through `search_cards` with `owned_only`, turning the description into `oracle_text` / `types` /
+`keywords` filters; its results come back by mana value, not by meaning. If a tool answers
+`collection_not_imported`, offer to run
 `mcp__artificial-planeswalker__import_collection` on a CSV file the user names.
 
 ### Step 3 — Suggest (ranked swaps, each with a reason)
@@ -209,10 +214,10 @@ Each returns a `status` plus a payload — branch on `status`, never assume `ok`
 | `analyze_mana_curve` | `deck_id` | `ok` (`distribution`, `total_lands/total_spells`, `colour_pips`, `average_cmc`, `land_ratio`, `issues`, `recommendations`) · `empty` · `deck_not_found` · `error` |
 | `detect_synergies` | `deck_id` | `ok` (`synergies[]`, `synergy_count`, `deck_cohesion`) · `empty` · `deck_not_found` · `error` |
 | `validate_deck` | `deck_id`, `format`, `games?` | `ok` (`report.is_legal` + violations + `unchecked[]`, the rules not checked) · `deck_not_found` · `invalid` · `error` |
-| `semantic_search_cards` | `query`, `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `mana_value_min/max?`, `format?`, `games?`, `limit` (default 10, **max 50**) | `ok` (`cards[]`, each with `distance`, nearest-first) · `empty` · `invalid` · `index_unavailable` · `error` |
-| `find_similar_cards` | `card_name?` \| `card_id?`, `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `mana_value_min/max?`, `format?`, `games?`, `limit` (default 10, **max 50**) | `ok` (`cards[]` + resolved `seed`) · `empty` · `not_found` · `ambiguous` (`matches`) · `invalid` · `index_unavailable` · `error` |
-| `search_cards` | `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `types?`, `keywords?`, `oracle_text?`, `mana_value_min/max?`, `rarity?`, `format?`, `games?`, `page`, `page_size` (**silently capped at 50, not rejected**) | `ok` (`cards[]` + pagination) · `empty` · `invalid` · `error` |
-| `lookup_card_by_name` | `card_name`, `format?`, `games?`, `include_owned?` (the found card's owned count from the imported collection: `owned_count`, 0 if unowned, plus `collection_imported_at`; `ambiguous` candidates carry none) | **`found`** (`card`) · `ambiguous` (`matches`) · `not_found` · `collection_not_imported` (`include_owned` with nothing imported — run `import_collection`; no card) · `error` — success is **`found`**, not `ok` |
+| `semantic_search_cards` | `query`, `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `mana_value_min/max?`, `format?`, `games?`, `limit` (default 10, **max 50**), `include_owned?` (each hit's `owned_count` from the imported collection beside its `distance`, 0 if unowned, plus `collection_imported_at` on the answer), `owned_only?` (only cards the collection holds, each counted) | `ok` (`cards[]`, each with `distance`, nearest-first) · `empty` · `invalid` · `database_not_initialized` · `index_unavailable` · `collection_not_imported` (`include_owned`/`owned_only` with nothing imported — run `import_collection`; no cards) · `error` |
+| `find_similar_cards` | `card_name?` \| `card_id?`, `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `mana_value_min/max?`, `format?`, `games?`, `limit` (default 10, **max 50**), `include_owned?` (the `seed`'s and each hit's `owned_count` from the imported collection, 0 if unowned, plus `collection_imported_at`; `ambiguous` candidates carry none), `owned_only?` (only owned alternatives, each counted; the seed need not be owned) | `ok` (`cards[]` + resolved `seed`) · `empty` · `not_found` · `ambiguous` (`matches`) · `invalid` · `database_not_initialized` · `index_unavailable` · `collection_not_imported` (`include_owned`/`owned_only` with nothing imported — run `import_collection`; no cards, no seed) · `error` |
+| `search_cards` | `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `types?`, `keywords?`, `oracle_text?`, `mana_value_min/max?`, `rarity?`, `format?`, `games?`, `page`, `page_size` (**silently capped at 50, not rejected**), `include_owned?` (each card's `owned_count` from the imported collection, 0 if unowned, plus `collection_imported_at` on the answer), `owned_only?` (only cards the collection holds, each counted; `total_count`/`total_pages` count owned cards only) | `ok` (`cards[]` + pagination) · `empty` · `invalid` · `database_not_initialized` · `collection_not_imported` (`include_owned`/`owned_only` with nothing imported — run `import_collection`; no cards) · `error` |
+| `lookup_card_by_name` | `card_name`, `format?`, `games?`, `include_owned?` (the found card's owned count from the imported collection: `owned_count`, 0 if unowned, plus `collection_imported_at`; `ambiguous` candidates carry none) | **`found`** (`card`) · `ambiguous` (`matches`) · `not_found` · `database_not_initialized` · `collection_not_imported` (`include_owned` with nothing imported — run `import_collection`; no card) · `error` — success is **`found`**, not `ok` |
 | `import_collection` | `path` (the full path to a comma-separated CSV file on this machine whose header names a `Count` and a `Name` column, any order/case; other columns ignored; UTF-8, ≤10 MB) | `ok` (`rows_read`, `cards_stored`, `copies_stored`, `rows_skipped`, `imported_at`; **replaces** the whole stored collection) · `nothing_stored` (no rows, or every row skipped — old collection kept) · `rejected` (`rejected_check`: `missing`/`too_large`/`unreadable`/`not_utf8`/`bad_header`) · `database_not_initialized` · `error` — skipped rows listed (first 50) with `row`, `name`, `reason` (`blank_name`/`unknown_card`/`several_cards`/`bad_count` — a count not a whole number ≥ 1, or too large to store) |
 | `add_card_to_deck` | `deck_id`, `card_id?` \| `name?`, `quantity=1`, `sideboard=False` | `ok` · `exists` · `deck_not_found` · `card_not_found` · `ambiguous` · `invalid` · `error` |
 | `set_card_quantity` | `deck_id`, `quantity` (**required**; 0–250; **absolute**, `0` removes), `card_id?` \| `name?`, `sideboard=False` | `ok` (`quantity` stored) · `unchanged` · `deck_not_found` · `card_not_found` (also: card not in that board — it never adds) · `ambiguous` · `invalid` · `error` |
@@ -223,7 +228,10 @@ Notes that bite if ignored:
   (a real error you must fix) — request a generous-but-≤50 `limit` and filter down yourself.
 - **An `ok` can hold fewer than `limit`** when a narrow filter (`format`, `games`) runs out of
   matches among the nearest 4,096 cards; the `message` then says so. Use `search_cards` for the
-  full filtered set.
+  full filtered set; a short `owned_only` semantic search is retried the same way, through
+  `search_cards` with `owned_only`, which pages through every owned card. That search takes no
+  meaning query: turn the description into `oracle_text` / `types` / `keywords` filters, and its
+  results come back unranked (sorted by mana value).
 - **`search_cards.page_size` is *silently clamped* to 50, not rejected** — unlike the semantic `limit`,
   `page_size > 50` does **not** error; you just get 50 (and may mis-page). Request ≤50 and page through.
 - **`lookup_card_by_name` signals success as `found`, NOT `ok`** — it's the one tool whose success

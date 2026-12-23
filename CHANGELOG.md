@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the lookup answers `collection_not_imported`. A lookup that does not ask answers exactly as
   before. A database made before this release gets its collection tables on the first import, or
   ahead of it from `uv run python scripts/migrate_add_owned_cards.py`.
+- **The searches can show and keep to the cards you own.** `search_cards`, `semantic_search_cards`
+  and `find_similar_cards` gain `include_owned` and `owned_only`. With `include_owned`, each result
+  carries its `owned_count` (0 if you own none; on the semantic searches beside `distance`), and the
+  answer carries `collection_imported_at`; `find_similar_cards` counts the seed too, but not the
+  candidates of an ambiguous seed name. `owned_only` returns only cards you own, with their counts:
+  on `search_cards` the totals and pages count owned cards only, and on the semantic searches it is
+  one more filter on the nearest cards by meaning, so a short answer says it stopped at its cap and
+  `search_cards` with `owned_only` gives the full list. `find_similar_cards` still finds owned
+  alternatives to a seed you do not own. With nothing imported, either option answers
+  `collection_not_imported`. A search that sets neither answers exactly as before. The skills name
+  both options and now list `database_not_initialized` on the search and lookup tools.
 
 ### Changed
 

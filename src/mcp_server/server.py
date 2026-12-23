@@ -299,7 +299,9 @@ def build_server(
         file held and this one does not are no longer owned. A file with no rows below
         its header, or whose every row is skipped, stores nothing and keeps the old
         collection. Owned counts are read back by ``lookup_card_by_name`` with
-        ``include_owned`` set. Stateless: pass ``path`` every call.
+        ``include_owned`` set, and by ``search_cards``, ``semantic_search_cards`` and
+        ``find_similar_cards`` with ``include_owned`` or ``owned_only`` set. Stateless:
+        pass ``path`` every call.
 
         Args:
             path: Path to the CSV file on this machine (e.g. "C:/Users/me/cards.csv").
@@ -335,6 +337,8 @@ def build_server(
         games: list[str] | None = None,
         page: int = 1,
         page_size: int = 20,
+        include_owned: bool = False,
+        owned_only: bool = False,
     ) -> CardSearchResult:
         """Search Magic: The Gathering cards by relational filters.
 
@@ -359,11 +363,24 @@ def build_server(
             games: Restrict to platforms (any of "paper", "arena", "mtgo").
             page: 1-based page number (default 1).
             page_size: Results per page (default 20, max 50).
+            include_owned: Also report how many copies of each card the operator's imported
+                collection holds (default False): each card then carries ``owned_count`` (0 when
+                the collection holds none) and the answer ``collection_imported_at`` (when that
+                collection was imported, UTC).
+            owned_only: Return only cards the operator's imported collection holds (default
+                False); ``total_count`` and ``total_pages`` then count owned cards only. Also
+                reports the counts and ``collection_imported_at``, as ``include_owned`` does.
+                This search filters the whole database, so it is the exact, paged answer when
+                an owned-only semantic search comes back short.
 
         Returns:
             A result whose ``status`` is ``ok`` (``cards`` plus pagination
-            metadata), ``empty`` (no matches — a graceful hint), ``invalid``
-            (a filter value failed validation, with a message naming it), or
+            metadata), ``empty`` (no matches — a graceful hint; with ``owned_only`` the
+            message says the filter was on), ``invalid``
+            (a filter value failed validation, with a message naming it),
+            ``database_not_initialized`` (no card data yet — run the ``initialize_database``
+            tool), ``collection_not_imported`` (``include_owned`` or ``owned_only`` was asked
+            and no collection has been imported — run ``import_collection``; no cards), or
             ``error`` (the local card database could not be read or written — see ``message``).
         """
         return await _in_session(
@@ -382,6 +399,8 @@ def build_server(
                 games=games,
                 page=page,
                 page_size=page_size,
+                include_owned=include_owned,
+                owned_only=owned_only,
             ),
             lambda message: CardSearchResult(
                 status="error", page=page, page_size=page_size, message=message
@@ -1305,6 +1324,8 @@ def build_server(
         format: str | None = None,
         games: list[str] | None = None,
         limit: int = 10,
+        include_owned: bool = False,
+        owned_only: bool = False,
     ) -> SemanticSearchResult:
         """Search Magic: The Gathering cards by *meaning* (semantic similarity), with filters.
 
@@ -1331,14 +1352,26 @@ def build_server(
             format: Restrict to cards legal in this format (e.g. "standard").
             games: Restrict to platforms (any of "paper", "arena", "mtgo").
             limit: Maximum number of cards to return (default 10).
+            include_owned: Also report how many copies of each card the operator's imported
+                collection holds (default False): each entry in ``cards`` then carries
+                ``owned_count`` beside its ``distance`` (0 when the collection holds none) and
+                the answer ``collection_imported_at`` (when that collection was imported, UTC).
+            owned_only: Return only cards the operator's imported collection holds (default
+                False), with the counts and ``collection_imported_at`` as ``include_owned``
+                gives them. Like any filter it applies to the nearest cards by meaning, so it can
+                come back short; the ``message`` then says so, and ``search_cards`` with
+                ``owned_only`` gives the exact, paged set of owned cards.
 
         Returns:
             A result whose ``status`` is ``ok`` (``cards`` ranked nearest-first, each with a
-            ``distance``), ``empty`` (a valid query with no surviving matches — a graceful hint),
+            ``distance``), ``empty`` (a valid query with no surviving matches — a graceful hint;
+            with ``owned_only`` the message says the filter was on),
             ``invalid`` (a query/filter value failed validation, with a message naming it),
-            ``index_unavailable`` (the semantic index has not been built yet — run the
-            ``build_search_index`` tool), ``database_not_initialized`` (no card data yet — run
-            the ``initialize_database`` tool), or ``error`` (the card database, the sqlite-vec
+            ``database_not_initialized`` (no card data yet — run the ``initialize_database``
+            tool), ``index_unavailable`` (the semantic index has not been built yet — run the
+            ``build_search_index`` tool), ``collection_not_imported`` (``include_owned`` or
+            ``owned_only`` was asked and no collection has been imported — run
+            ``import_collection``; no cards), or ``error`` (the card database, the sqlite-vec
             extension or the embedding model could not be used — ``message`` names which; the
             other card and deck tools may still work).
         """
@@ -1359,6 +1392,8 @@ def build_server(
                 format=format,
                 games=games,
                 limit=limit,
+                include_owned=include_owned,
+                owned_only=owned_only,
             )
 
         return await _in_thread(
@@ -1378,6 +1413,8 @@ def build_server(
         format: str | None = None,
         games: list[str] | None = None,
         limit: int = 10,
+        include_owned: bool = False,
+        owned_only: bool = False,
     ) -> SimilarCardsResult:
         """Find Magic: The Gathering cards similar to a *seed card* you already have.
 
@@ -1408,19 +1445,33 @@ def build_server(
             format: Restrict to cards legal in this format (e.g. "standard").
             games: Restrict to platforms (any of "paper", "arena", "mtgo").
             limit: Maximum number of alternatives to return (default 10).
+            include_owned: Also report how many copies the operator's imported collection holds
+                (default False): the resolved ``seed`` and each entry in ``cards`` (beside its
+                ``distance``) then carry ``owned_count`` (0 when the collection holds none), and
+                the answer ``collection_imported_at`` (when that collection was imported, UTC).
+                The candidates in an ``ambiguous`` answer's ``matches`` carry no count.
+            owned_only: Return only alternatives the operator's imported collection holds
+                (default False); the seed itself need not be owned. Gives the counts and
+                ``collection_imported_at`` as ``include_owned`` does. Like any filter it applies
+                to the nearest cards by meaning, so it can come back short; the ``message`` then
+                says so, and ``search_cards`` with ``owned_only`` gives the exact, paged set of
+                owned cards.
 
         Returns:
             A result whose ``status`` is ``ok`` (``cards`` ranked nearest-first, each with a
             ``distance``, plus the resolved ``seed``), ``empty`` (seed found but no alternatives
-            survived the filters), ``not_found`` (no such card, or the card isn't in the semantic
+            survived the filters; with ``owned_only`` the message says the filter was on),
+            ``not_found`` (no such card, or the card isn't in the semantic
             index yet), ``ambiguous`` (the name matched multiple cards — see ``matches``, up to
             10 in name order, the message saying "more than 10" when more matched; re-call with a
             ``card_id``), ``invalid`` (a parameter failed validation),
-            ``index_unavailable`` (the semantic index has not been built yet — run the
-            ``build_search_index`` tool), ``database_not_initialized`` (no card data yet — run
-            the ``initialize_database`` tool), or ``error`` (the card database or the sqlite-vec
-            extension could not be used — ``message`` names which; the other card and deck tools
-            may still work).
+            ``database_not_initialized`` (no card data yet — run the ``initialize_database``
+            tool), ``index_unavailable`` (the semantic index has not been built yet — run the
+            ``build_search_index`` tool), ``collection_not_imported`` (``include_owned`` or
+            ``owned_only`` was asked and no collection has been imported — run
+            ``import_collection``; no cards and no seed), or ``error`` (the card database or the
+            sqlite-vec extension could not be used — ``message`` names which; the other card and
+            deck tools may still work).
         """
 
         # Off the loop: the per-thread sqlite-vec connection (NFR6) is taken inside the worker.
@@ -1438,6 +1489,8 @@ def build_server(
                 format=format,
                 games=games,
                 limit=limit,
+                include_owned=include_owned,
+                owned_only=owned_only,
             )
 
         return await _in_thread(

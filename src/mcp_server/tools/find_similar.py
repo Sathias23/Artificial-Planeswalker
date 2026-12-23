@@ -17,24 +17,37 @@ Like ``semantic_search_cards`` this is **synchronous** over a
 the sync sqlite-vec connection) and **stateless** (D5): ``format``/``games`` and every filter are
 per-call parameters. Seed resolution by name is ``card_lookup``'s: the same statements, buckets and
 ``ambiguous`` wording.
+
+With ``include_owned`` or ``owned_only`` the tool also reads the imported collection: the resolved
+seed and each alternative carry their owned counts and the answer the collection's import time,
+while an ``ambiguous`` seed's candidates carry none, as on the lookup. ``owned_only`` filters the
+alternatives, never the seed, so an unowned seed still finds owned alternatives. Both fields are
+left out of the serialized answer whenever they are unset (INV-3).
 """
 
 import json
 import logging
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.data.models.card import CardModel
 from src.data.repositories.card import resolve_name_on_connection
+from src.data.repositories.collection import (
+    collection_state_on_connection,
+    owned_counts_on_connection,
+)
 from src.data.schemas.card import CardSummary
-from src.mcp_server.tools.card_search import mana_bounds_error
+from src.mcp_server.tools.card_search import SearchCardSummary, mana_bounds_error
 from src.mcp_server.tools.messages import (
+    COLLECTION_NOT_IMPORTED_MESSAGE,
     DATABASE_NOT_INITIALIZED_MESSAGE,
     INDEX_NOT_BUILT_MESSAGE,
     ambiguous_lookup_message,
+    owned_note,
     semantic_cap_note,
 )
 from src.mcp_server.tools.semantic_search import SemanticCardHit
@@ -88,7 +101,9 @@ class SimilarCardsResult(BaseModel):
             seed matched no card, or matched a card that isn't in the semantic index yet), or
             ``ambiguous`` (the name matched multiple distinct Oracle cards — see ``matches``),
             ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet),
-            ``database_not_initialized`` (no card data yet), or ``error`` (the card database or the
+            ``database_not_initialized`` (no card data yet), ``collection_not_imported`` (asked
+            for ``include_owned`` or ``owned_only`` with no collection imported — run
+            ``import_collection``; no cards and no seed), or ``error`` (the card database or the
             sqlite-vec extension could not be used — ``message`` names which; answered by the tool
             edge in ``tools/failures.py``).
         cards: The ranked alternatives, nearest-first (empty unless ``status == "ok"``).
@@ -97,11 +112,15 @@ class SimilarCardsResult(BaseModel):
             indexed). Also populated for the "found but not yet indexed" ``not_found`` sub-case
             (the card exists in ``cards`` but has no ``card_vec`` row — the caller can use it to
             confirm which card was matched). ``None`` for ``not_found`` when the name/id could not
-            be resolved at all, and for ``ambiguous`` (use ``matches`` instead).
+            be resolved at all, and for ``ambiguous`` (use ``matches`` instead). Carries
+            ``owned_count`` when the tool read the collection.
         matches: Candidate seed cards when ``status == "ambiguous"`` (one per distinct Oracle id),
-            so the caller can re-invoke with a specific ``card_id``.
+            so the caller can re-invoke with a specific ``card_id``. Never carry an owned count.
         message: Human-facing summary — a count of alternatives, an adjust-your-filters hint, the
             disambiguation prompt, or the offending value when invalid.
+        collection_imported_at: When the tool read the collection (a resolved seed with
+            ``include_owned`` or ``owned_only``: ``ok``, ``empty``, or the seed-echoing
+            ``not_found``), when that collection was imported (UTC); otherwise absent.
     """
 
     status: Literal[
@@ -112,13 +131,17 @@ class SimilarCardsResult(BaseModel):
         "ambiguous",
         "index_unavailable",
         "database_not_initialized",
+        "collection_not_imported",
         "error",
     ]
     cards: list[SemanticCardHit] = []
     total_count: int = 0
-    seed: CardSummary | None = None
+    seed: SearchCardSummary | None = None
     matches: list[CardSummary] = []
     message: str
+    collection_imported_at: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 @dataclass(frozen=True)
@@ -128,7 +151,7 @@ class _SeedResolution:
     status: Literal["found", "not_found", "ambiguous"]
     card_id: str | None = None
     oracle_id: str | None = None
-    summary: CardSummary | None = None
+    summary: SearchCardSummary | None = None
     matches: list[CardSummary] = field(default_factory=list)
     message: str = ""
 
@@ -144,15 +167,17 @@ def _decode_colors(raw: str | None) -> list[str]:
     return value if value is not None else []
 
 
-def _summary_from_row(row: Any) -> CardSummary:
-    """Build a lightweight :class:`CardSummary` from a :data:`_SEED_COLUMNS` row (positional).
+def _summary_from_row[SummaryT: CardSummary](row: Any, model: type[SummaryT]) -> SummaryT:
+    """Build a lightweight ``model`` summary from a :data:`_SEED_COLUMNS` row (positional).
 
     The default tuple row factory is in use (``ConnectionFactory`` does not set ``row_factory``),
     so columns are indexed positionally. ``CardSummary``'s validators coerce a NULL
     ``mana_cost`` / ``oracle_text`` to ``""`` and fill an empty one from ``card_faces``;
-    ``colors`` and ``card_faces`` are decoded from JSON text here.
+    ``colors`` and ``card_faces`` are decoded from JSON text here. The resolved seed is built as
+    a :class:`SearchCardSummary` (it may carry an owned count), the candidates as plain
+    :class:`CardSummary`.
     """
-    return CardSummary.model_validate(
+    return model.model_validate(
         {
             "id": row[0],
             "name": row[2],
@@ -258,7 +283,10 @@ def _resolve_seed(
                 ),
             )
         return _SeedResolution(
-            status="found", card_id=row[0], oracle_id=row[1], summary=_summary_from_row(row)
+            status="found",
+            card_id=row[0],
+            oracle_id=row[1],
+            summary=_summary_from_row(row, SearchCardSummary),
         )
 
     assert card_name is not None  # guaranteed by _validation_error before call
@@ -266,7 +294,10 @@ def _resolve_seed(
     if resolution.card is not None:
         only = resolution.card
         return _SeedResolution(
-            status="found", card_id=only[0], oracle_id=only[1], summary=_summary_from_row(only)
+            status="found",
+            card_id=only[0],
+            oracle_id=only[1],
+            summary=_summary_from_row(only, SearchCardSummary),
         )
     if not resolution.matches:
         return _SeedResolution(
@@ -277,7 +308,7 @@ def _resolve_seed(
         )
     return _SeedResolution(
         status="ambiguous",
-        matches=[_summary_from_row(row) for row in resolution.matches],
+        matches=[_summary_from_row(row, CardSummary) for row in resolution.matches],
         message=ambiguous_lookup_message(card_name, resolution, card_id_hint=True),
     )
 
@@ -294,6 +325,8 @@ def find_similar_cards(
     format: str | None = None,
     games: list[str] | None = None,
     limit: int = 10,
+    include_owned: bool = False,
+    owned_only: bool = False,
 ) -> SimilarCardsResult:
     """Find cards similar to a seed card by its **stored** vector, excluding the seed's own oracle.
 
@@ -319,10 +352,15 @@ def find_similar_cards(
             post-filter); empty/whitespace is normalized to ``None``.
         games: Restrict to platforms (``paper``/``arena``/``mtgo``) — JOIN-side availability filter.
         limit: Maximum number of alternatives to return (default 10).
+        include_owned: Also answer the seed's and each alternative's owned count and the
+            collection's import time (an ``ambiguous`` seed's candidates carry none).
+        owned_only: Keep the alternatives to cards the imported collection holds (the seed need
+            not be owned); also answers the counts, whatever ``include_owned`` says.
 
     Returns:
         A :class:`SimilarCardsResult` with ``status`` of ``ok`` / ``empty`` / ``invalid`` /
-        ``not_found`` / ``ambiguous`` / ``index_unavailable`` (the ``card_vec`` index is not built).
+        ``not_found`` / ``ambiguous`` / ``index_unavailable`` (the ``card_vec`` index is not built)
+        / ``collection_not_imported``.
 
     Example:
         >>> from src.search import ConnectionFactory
@@ -365,6 +403,14 @@ def find_similar_cards(
     if not index_is_populated(conn):
         return SimilarCardsResult(status="index_unavailable", message=INDEX_NOT_BUILT_MESSAGE)
 
+    # Before the seed resolves: an answer that cannot read the collection names no seed.
+    state = collection_state_on_connection(conn) if include_owned or owned_only else None
+    if (include_owned or owned_only) and state is None:
+        return SimilarCardsResult(
+            status="collection_not_imported", message=COLLECTION_NOT_IMPORTED_MESSAGE
+        )
+    imported_at = state.imported_at if state is not None else None
+
     seed = _resolve_seed(conn, card_name, card_id)
     if seed.status == "not_found":
         return SimilarCardsResult(status="not_found", message=seed.message)
@@ -381,13 +427,20 @@ def find_similar_cards(
 
     vector = get_card_vector(conn, seed.card_id)
     if vector is None:
+        # Nothing was searched, so the note only dates the seed's count, whatever owned_only says.
+        seed_note = ""
+        if state is not None:
+            counted = owned_counts_on_connection(conn, [seed.oracle_id])
+            seed.summary.owned_count = counted[seed.oracle_id]
+            seed_note = owned_note(state.imported_at, False)
         return SimilarCardsResult(
             status="not_found",
             seed=seed.summary,
             message=(
                 f"Found '{seed.summary.name}' but it isn't in the semantic index yet, so similar "
-                "cards can't be computed."
+                f"cards can't be computed.{seed_note}"
             ),
+            collection_imported_at=imported_at,
         )
 
     hits = hybrid_search(
@@ -401,11 +454,20 @@ def find_similar_cards(
         format_legal=format,
         games=games,
         exclude_oracle_id=seed.oracle_id,
+        owned_only=owned_only,
     )
 
     # The search stopped at its widest window with the filters still short: say so, so the caller
     # knows to reach for ``search_cards`` rather than read the short list as the whole answer.
     cap_note = semantic_cap_note(len(hits)) if hits.cap_reached else ""
+    note = owned_note(state.imported_at, owned_only) if state is not None else ""
+    counts: dict[str, int] = {}
+    if state is not None:
+        # One read for the seed and every alternative.
+        counts = owned_counts_on_connection(
+            conn, [seed.oracle_id, *(hit.oracle_id for hit in hits)]
+        )
+        seed.summary.owned_count = counts[seed.oracle_id]
     if not hits:
         return SimilarCardsResult(
             status="empty",
@@ -414,8 +476,9 @@ def find_similar_cards(
             message=(
                 f"Found '{seed.summary.name}' but no other cards survived the filters. Try "
                 "relaxing them (widen the mana range, drop a color, or remove the format filter)."
-                f"{cap_note}"
+                f"{note}{cap_note}"
             ),
+            collection_imported_at=imported_at,
         )
 
     cards = [
@@ -435,6 +498,7 @@ def find_similar_cards(
                 }
             ),
             distance=hit.distance,
+            owned_count=counts[hit.oracle_id] if state is not None else None,
         )
         for hit in hits
     ]
@@ -445,6 +509,8 @@ def find_similar_cards(
         total_count=len(cards),
         seed=seed.summary,
         message=(
-            f"Found {len(cards)} cards similar to '{seed.summary.name}' (nearest first).{cap_note}"
+            f"Found {len(cards)} cards similar to '{seed.summary.name}' (nearest first)."
+            f"{note}{cap_note}"
         ),
+        collection_imported_at=imported_at,
     )

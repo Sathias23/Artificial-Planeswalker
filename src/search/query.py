@@ -5,8 +5,9 @@ The serve-time read path for the semantic index. A single hybrid query (research
 * **Pattern 1 — metadata pre-filter (inside the KNN):** ``mana_value`` and the five
   ``color_{w,u,b,r,g}`` flags are ``vec0`` metadata columns, so they go in the ``MATCH``/``k``
   ``WHERE`` and sqlite-vec applies a KNN-aware bitmap *before* computing distance.
-* **Pattern 2 — relational post-filter (outside the KNN):** format legality and games
-  availability resolve via a ``LEFT JOIN`` to ``cards`` (``json_extract`` / ``cast … LIKE``),
+* **Pattern 2 — relational post-filter (outside the KNN):** format legality, games
+  availability and the owned-only filter resolve via a ``LEFT JOIN`` to ``cards``
+  (``json_extract`` / ``cast … LIKE`` / ``oracle_id IN (SELECT … FROM owned_cards)``),
   computed as a ``passes`` column rather than a ``WHERE``, so the row count still says how many
   vectors the KNN returned. The JOIN-side trim, orphan vectors (a ``card_vec`` row whose card is
   gone) and the oracle-id de-dup all happen after the vector scan, which is why the KNN
@@ -319,6 +320,7 @@ def hybrid_search(
     format_legal: str | None = None,
     games: Sequence[str] | None = None,
     exclude_oracle_id: str | None = None,
+    owned_only: bool = False,
 ) -> HybridHits:
     """Run the hybrid KNN + JOIN query and return de-duplicated, ranked :class:`CardHit` rows.
 
@@ -360,6 +362,11 @@ def hybrid_search(
             are genuine alternatives, not the seed echoed back. The skip happens inside the
             nearest-first de-dup loop *before* a hit consumes a ``limit`` slot, so the over-fetch /
             ``limit`` accounting stays correct. Default ``None`` excludes nothing.
+        owned_only: Keep only cards the imported collection holds
+            (``c.oracle_id IN (SELECT oracle_id FROM owned_cards)``), a JOIN-side term of
+            ``passes`` like ``format_legal``, so the window widens and ``cap_reached`` reports
+            exactly as for any other relational filter. The caller checks a collection is
+            imported first: without the ``owned_cards`` table the query raises "no such table".
 
     Returns:
         A :class:`HybridHits` list of :class:`CardHit`, nearest-first, one per ``oracle_id``, at
@@ -403,6 +410,8 @@ def hybrid_search(
         game_ors = " OR ".join("cast(c.games AS TEXT) LIKE ?" for _ in games)
         outer_clauses.append(f"({game_ors})")
         outer_params.extend(f'%"{game}"%' for game in games)
+    if owned_only:
+        outer_clauses.append("c.oracle_id IN (SELECT oracle_id FROM owned_cards)")
     passes = "CASE WHEN " + " AND ".join(outer_clauses) + " THEN 1 ELSE 0 END"
 
     qvec_blob = sqlite_vec.serialize_float32(np.asarray(query_vector, dtype=np.float32))

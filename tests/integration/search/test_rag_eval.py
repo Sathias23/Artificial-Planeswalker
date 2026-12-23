@@ -8,6 +8,11 @@ queries (never a card's name or its ``compose_card_text`` output) through the pr
 asserts the **aggregate top-K hit-rate** against a single tunable :data:`TARGET_HIT_RATE`, naming
 every miss so a failure is actionable.
 
+One more case runs a query with ``owned_only`` against a made-up collection (``_OWNED``) that holds
+its expected card and asserts that card ranks first among the owned results: the collection is
+smaller than ``DEFAULT_K``, so membership alone would pass with any ranking. It is not part of the
+aggregate, so :data:`TARGET_HIT_RATE` is unchanged.
+
 This generalizes the one-query precursor
 ``test_real_embedder_ranks_relevant_card_first`` into a multi-query, threshold-guarded recall eval.
 It loads the ~80 MB model (cached in the central data dir, see ``src.paths``), so it is
@@ -18,9 +23,13 @@ active suite). The pure hit-rate helpers are unit-tested offline below.
 
 import json
 import sqlite3
+from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy.dialects import sqlite
+from sqlalchemy.schema import CreateTable
 
+from src.data.models.collection import COLLECTION_TABLES
 from src.mcp_server.tools.semantic_search import semantic_search_cards
 from src.search import ConnectionFactory, build_card_embeddings, get_embedder
 from src.search.embedder import reset_embedder
@@ -188,6 +197,16 @@ _QUERY_FIXTURE: list[tuple[str, str, int]] = [
     ("make a bunch of small creature tokens", "Muster the Troops", DEFAULT_K),
 ]
 
+#: A made-up collection (INV-2): card name -> owned count. It holds the owned-only case's expected
+#: card, Murder, and none of the cards that otherwise rank near it (Wrath of God, Pacifism).
+_OWNED: dict[str, int] = {"Murder": 2, "Shock": 4, "Divination": 1, "Sol Ring": 1}
+
+#: The owned-only case: a query whose expected card the collection holds.
+_OWNED_QUERY = ("destroy a single target creature", "Murder")
+
+#: The made-up collection's import time.
+_IMPORTED_AT = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
 #: One evaluated case: ``(query, expected_card_name, ranked_top_k_names)``.
 CaseResult = tuple[str, str, list[str]]
 
@@ -318,6 +337,24 @@ def rag_eval_index(tmp_path_factory):
         )
     conn.commit()
 
+    # The collection tables as the production models declare them, holding the made-up collection.
+    for table in COLLECTION_TABLES:
+        conn.execute(str(CreateTable(table).compile(dialect=sqlite.dialect())))
+    names_to_oracle = {name: f"oracle-{card_id}" for card_id, name, *_ in _CORPUS}
+    conn.executemany(
+        "INSERT INTO owned_cards (oracle_id, quantity) VALUES (?, ?)",
+        [(names_to_oracle[name], count) for name, count in _OWNED.items()],
+    )
+    # Stored the way the async engine writes ``CollectionMetaModel.imported_at``: naive UTC text.
+    to_db = sqlite.DATETIME().bind_processor(sqlite.dialect())
+    assert to_db is not None
+    stamp = to_db(_IMPORTED_AT.astimezone(UTC).replace(tzinfo=None))
+    conn.execute(
+        "INSERT INTO collection_meta (id, imported_at, cards, copies) VALUES (1, ?, ?, ?)",
+        (stamp, len(_OWNED), sum(_OWNED.values())),
+    )
+    conn.commit()
+
     # Module scope sets up before the root ``isolated_data_dir`` fixture pins the model cache, so
     # pin it here too: the production singleton resolves its cache dir once, at construction.
     with pytest.MonkeyPatch.context() as mp:
@@ -369,6 +406,28 @@ def test_known_query_ranks_expected_card_first(rag_eval_index) -> None:
     assert result.status == "ok"
     assert result.cards, "Expected at least one result for 'counter target spell'"
     assert result.cards[0].card.name == "Counterspell"
+
+
+@pytest.mark.integration
+def test_owned_only_query_finds_the_owned_expected_card(rag_eval_index) -> None:
+    """With a made-up collection holding the expected card, an owned-only query ranks it first.
+
+    The collection is smaller than ``DEFAULT_K``, so every owned card comes back; the first place is
+    what proves the real model's ranking survives the filter. Every hit is an owned card carrying
+    its count, and the answer is dated by the collection's import time.
+    """
+    factory, embedder = rag_eval_index
+    conn = factory.get_connection()
+    query, expected = _OWNED_QUERY
+
+    result = semantic_search_cards(conn, embedder, query, limit=DEFAULT_K, owned_only=True)
+
+    assert result.status == "ok", result.message
+    ranked = [hit.card.name for hit in result.cards]
+    assert ranked[:1] == [expected], f"{expected!r} not first among the owned results: {ranked}"
+    assert set(ranked) <= set(_OWNED)
+    assert all(hit.owned_count == _OWNED[hit.card.name] for hit in result.cards)
+    assert result.collection_imported_at == _IMPORTED_AT
 
 
 # --- Task 3: offline pure-logic guard (no model -> runs in the `-m "not integration"` subset) -

@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
 from src.data.models.card import CardModel
+from src.data.models.collection import OwnedCardModel
 from src.data.repositories.base import LIKE_ESCAPE, BaseRepository, contains_pattern
 from src.data.schemas.card import Card
 from src.data.schemas.pagination import PaginatedResult
@@ -467,6 +468,7 @@ class CardRepository(BaseRepository):
         format_filter: FormatFilter = None,
         games: GamesFilter = None,
         color_mode: Literal["any", "all", "exact", "at_most"] = "any",
+        owned_only: bool = False,
     ) -> PaginatedResult[Card]:
         """Advanced card search with multiple filter criteria and pagination.
 
@@ -504,6 +506,11 @@ class CardRepository(BaseRepository):
                   Example: ["W", "U"] → only white-blue cards (not mono-white, not tricolor)
                 - "at_most": Only these colors or fewer (color identity/subset)
                   Example: ["W", "U"] → colorless, mono-white, mono-blue, or white-blue
+            owned_only: Keep only cards the imported collection holds (their Oracle id is in
+                ``owned_cards``). Applied before the one-per-Oracle filter, so ``total_count``
+                and ``total_pages`` count owned cards only. The caller checks a collection is
+                imported first: on a database without ``owned_cards`` this raises the driver's
+                "no such table".
 
         Returns:
             PaginatedResult containing matching Card schemas with pagination metadata
@@ -644,6 +651,10 @@ class CardRepository(BaseRepository):
 
         # Apply games filter
         stmt = self._apply_games_filter(stmt, games)
+
+        # Keep owned cards only, before the de-dup, so the count below counts owned cards only
+        if owned_only:
+            stmt = stmt.where(CardModel.oracle_id.in_(select(OwnedCardModel.oracle_id)))
 
         # Apply unique oracle filter (removes duplicate printings)
         stmt = self._apply_unique_oracle_filter(stmt)
