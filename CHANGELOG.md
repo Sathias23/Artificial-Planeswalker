@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
 ### Added
 
 - **The tools can know which cards you own.** A new `import_collection` tool reads a CSV file of the
@@ -836,7 +838,8 @@ Initial public release.
   action: `setup.py` imports the card database into the central directory
   automatically (the semantic index is built separately, see Added).
 
-[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/Sathias23/Artificial-Planeswalker/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.10.0
 [0.9.5]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.5
 [0.9.4]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.4
 [0.9.3]: https://github.com/Sathias23/Artificial-Planeswalker/releases/tag/v0.9.3
