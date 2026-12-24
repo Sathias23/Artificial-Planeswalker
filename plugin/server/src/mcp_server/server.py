@@ -1371,8 +1371,9 @@ def build_server(
             with ``owned_only`` the message says the filter was on),
             ``invalid`` (a query/filter value failed validation, with a message naming it),
             ``database_not_initialized`` (no card data yet — run the ``initialize_database``
-            tool), ``index_unavailable`` (the semantic index has not been built yet, or was
-            built by an older embedding model — run the ``build_search_index`` tool),
+            tool), ``index_unavailable`` (the semantic index has not been built yet, its build
+            is still running or was cut off, or it was built by an older embedding model — run
+            the ``build_search_index`` tool),
             ``collection_not_imported`` (``include_owned`` or
             ``owned_only`` was asked and no collection has been imported — run
             ``import_collection``; no cards), or ``error`` (the card database, the sqlite-vec
@@ -1473,8 +1474,9 @@ def build_server(
             see ``matches``, up to 10 in name order, the message saying "more than 10" when more
             matched; re-call with a ``card_id``), ``invalid`` (a parameter failed validation),
             ``database_not_initialized`` (no card data yet — run the ``initialize_database``
-            tool), ``index_unavailable`` (the semantic index has not been built yet, or was
-            built by an older embedding model — run the ``build_search_index`` tool),
+            tool), ``index_unavailable`` (the semantic index has not been built yet, its build
+            is still running or was cut off, or it was built by an older embedding model — run
+            the ``build_search_index`` tool),
             ``collection_not_imported`` (``include_owned`` or
             ``owned_only`` was asked and no collection has been imported — run
             ``import_collection``; no cards and no seed), or ``error`` (the card database or the
@@ -1546,9 +1548,10 @@ def build_server(
         """Build the semantic search index (one-time step that enables semantic_search_cards).
 
         Run this after ``initialize_database`` to enable ``semantic_search_cards`` and
-        ``find_similar_cards``: it downloads a small embedding model (~210 MB) on first run and
-        indexes every card (~30 minutes). Until it has run, those two tools return
-        ``index_unavailable``. Idempotent and incremental — re-running only re-embeds cards whose
+        ``find_similar_cards``: it downloads an embedding model (~210 MB) on first run and
+        indexes every card (~30 minutes). Until that build has finished, those two tools return
+        ``index_unavailable``; a build that is cut off picks up where it stopped when run again.
+        Idempotent and incremental — re-running only re-embeds cards whose
         text changed (a card whose colours or mana value alone changed has its search filters
         refreshed without re-embedding), so it is cheap to repeat; after an upgrade that changes
         the embedding model, a plain run re-embeds every card (the full ~30 minutes). Non-game

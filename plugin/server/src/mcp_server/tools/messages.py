@@ -27,7 +27,7 @@ DATABASE_NOT_INITIALIZED_MESSAGE = (
 #: been built. Names the ``build_search_index`` tool (the in-client index build).
 INDEX_NOT_BUILT_MESSAGE = (
     "The semantic search index isn't built yet. Ask me to run the `build_search_index` tool — it "
-    "downloads a small embedding model and indexes the cards (a one-time step, roughly 30 "
+    "downloads an embedding model (~210 MB) and indexes the cards (a one-time step, roughly 30 "
     "minutes). Then retry this."
 )
 
@@ -38,6 +38,16 @@ INDEX_STALE_MESSAGE = (
     "The semantic search index was built by an older embedding model. Ask me to run the "
     "`build_search_index` tool — it downloads the current model and re-indexes the cards (a "
     "one-time step, roughly 30 minutes). Then retry this."
+)
+
+#: Surfaced by the semantic tools while a build that fills the index from empty (a first build, a
+#: ``rebuild``, or an upgrade's recreate) is running or was cut off: the index holds only part of
+#: the cards. Names the ``build_search_index`` tool, which picks up where a cut-off build stopped.
+INDEX_BUILD_INCOMPLETE_MESSAGE = (
+    "The semantic search index is still being built, or its last build was cut off before it "
+    "finished, so it holds only some of the cards. If a build is running, wait for it to finish; "
+    "otherwise ask me to run the `build_search_index` tool — it picks up where the last build "
+    "stopped. Then retry this."
 )
 
 #: Surfaced by a tool asked for owned counts (``include_owned``, or a search's ``owned_only``) when

@@ -296,8 +296,9 @@ value:
   - *Name unresolved* (`lookup_card_by_name`, or `find_similar_cards` with `seed` **absent**): the name
     didn't match a card — fix the spelling / re-query. Don't retry the same string.
   - *Seed exists but isn't indexed* (`find_similar_cards` with `seed` **populated**): the card is real
-    but has no vector — **retrying is futile**; treat it like `index_unavailable` for that seed (build
-    hint, or the `search_cards` approximation above).
+    but has no vector — **retrying is futile**; use the `search_cards` approximation above. Give the
+    build hint only for a game card added since the last build: a token, emblem or other non-game seed
+    is never indexed, so a rebuild can't help it.
   - *`load_deck` returns `not_found`*: the `deck_id` is stale/wrong — re-resolve via `list_decks` /
     confirm with the user (same handling as `deck_not_found` below).
 - **`deck_not_found`** (analysis / validate) **and `load_deck`'s `not_found`**: the `deck_id` is stale —

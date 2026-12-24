@@ -45,6 +45,7 @@ from src.mcp_server.tools.card_search import SearchCardSummary, mana_bounds_erro
 from src.mcp_server.tools.messages import (
     COLLECTION_NOT_IMPORTED_MESSAGE,
     DATABASE_NOT_INITIALIZED_MESSAGE,
+    INDEX_BUILD_INCOMPLETE_MESSAGE,
     INDEX_NOT_BUILT_MESSAGE,
     INDEX_STALE_MESSAGE,
     ambiguous_lookup_message,
@@ -61,6 +62,7 @@ from src.search.query import (
     index_is_stale,
     is_database_initialized,
 )
+from src.search.schema import CARD_ID_COL, CARD_VEC_TABLE, index_build_incomplete
 
 logger = logging.getLogger(__name__)
 
@@ -266,6 +268,12 @@ def _resolve_seed(
     ``found`` (1) / ``ambiguous`` (>1). Every value is bound as a parameter. Assumes the inputs
     were normalized + validated (exactly one of ``card_name`` / ``card_id`` non-``None``).
 
+    One departure from ``lookup_card_by_name``: when the exact match is a card the index does not
+    hold, another exact match it does hold wins (:func:`_indexed_exact_match`). A token, emblem or
+    other non-game card can share its name with a playable card (Darkstar Augur, Inferno), and the
+    first by id may be the non-game one, which is never indexed; without this the seed would answer
+    ``not_found`` for a playable card the index holds.
+
     Args:
         conn: The sync sqlite-vec ``ConnectionFactory`` connection (also sees ``cards``).
         card_name: The seed name (exact-or-partial), or ``None`` when resolving by id.
@@ -297,6 +305,8 @@ def _resolve_seed(
     resolution = resolve_name_on_connection(conn, card_name, _SEED_COLUMNS)
     if resolution.card is not None:
         only = resolution.card
+        if not _is_indexed(conn, only[0]):
+            only = _indexed_exact_match(conn, card_name.strip()) or only
         return _SeedResolution(
             status="found",
             card_id=only[0],
@@ -315,6 +325,26 @@ def _resolve_seed(
         matches=[_summary_from_row(row, CardSummary) for row in resolution.matches],
         message=ambiguous_lookup_message(card_name, resolution, card_id_hint=True),
     )
+
+
+def _is_indexed(conn: sqlite3.Connection, card_id: str) -> bool:
+    """Whether ``card_vec`` holds a vector for ``card_id`` (a primary-key point lookup)."""
+    row = conn.execute(
+        f"SELECT 1 FROM {CARD_VEC_TABLE} WHERE {CARD_ID_COL} = ?", (card_id,)
+    ).fetchone()
+    return row is not None
+
+
+def _indexed_exact_match(conn: sqlite3.Connection, name: str) -> Any | None:
+    """The first card by id whose ``name`` or ``printed_name`` is ``name`` (``NOCASE``) and that
+    the index holds, or ``None``. Exact matches are few (one row per Oracle card that shares the
+    name), so each is checked with a point lookup."""
+    rows = conn.execute(
+        f"SELECT {_SEED_COLUMN_SQL} FROM cards "
+        "WHERE name = ? COLLATE NOCASE OR printed_name = ? COLLATE NOCASE ORDER BY id",
+        (name, name),
+    ).fetchall()
+    return next((row for row in rows if _is_indexed(conn, row[0])), None)
 
 
 def find_similar_cards(
@@ -399,6 +429,13 @@ def find_similar_cards(
     if not is_database_initialized(conn):
         return SimilarCardsResult(
             status="database_not_initialized", message=DATABASE_NOT_INITIALIZED_MESSAGE
+        )
+
+    # A build filling the index from empty is running or was cut off: the index holds only part of
+    # the cards, so the alternatives would silently miss the rest.
+    if index_build_incomplete(conn):
+        return SimilarCardsResult(
+            status="index_unavailable", message=INDEX_BUILD_INCOMPLETE_MESSAGE
         )
 
     # Guard the unbuilt/empty index up front: without ``card_vec`` the seed still resolves on the

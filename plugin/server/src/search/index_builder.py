@@ -21,9 +21,11 @@ from src.search.schema import (
     EMBEDDING_COL,
     METADATA_COLS,
     clear_card_embedding_meta,
+    clear_index_build_incomplete,
     create_card_embedding_meta_table,
     create_card_vec_table,
     drop_card_vec_table,
+    mark_index_build_incomplete,
     stored_embedding_dim,
 )
 
@@ -362,7 +364,11 @@ def build_card_embeddings(
     metadata-only refreshes are in-place ``UPDATE`` statements, and every embedded card's hash
     is UPSERTed into ``card_embedding_meta`` — atomically, so a card is hash-recorded iff its
     current vector is written. An interruption between chunks leaves completed chunks durable
-    and the index converges with no duplicates or orphan hashes on the next run.
+    and the index converges with no duplicates or orphan hashes on the next run. A build that
+    starts from an empty index (no stored hash, or the recreate above) first sets the
+    build-incomplete flag (:func:`~src.search.schema.mark_index_build_incomplete`), which the
+    search tools answer as ``index_unavailable``; every build that returns clears it, so a cut-off
+    build leaves it set until the next build finishes.
 
     Every build then **prunes**: it removes the ``card_vec``/``card_embedding_meta`` rows whose
     ``card_id`` is no longer in ``cards`` (cards an update's reconcile removed), so those
@@ -406,7 +412,13 @@ def build_card_embeddings(
     """
     create_card_embedding_meta_table(conn)
     stored_dim = stored_embedding_dim(conn)
-    if stored_dim is not None and stored_dim != EMBEDDING_DIM:
+    recreate = stored_dim is not None and stored_dim != EMBEDDING_DIM
+    if recreate or _has_no_hashes(conn):
+        # Filling the index from empty (a first build, a rebuild, or the recreate below): flag it
+        # first, so the search tools answer index_unavailable rather than search the part written
+        # so far; the flag outlives a cut-off build and the next completed build clears it.
+        mark_index_build_incomplete(conn)
+    if recreate:
         # vec0 cannot ALTER a vector column: recreate it, and drop the hashes of the old vectors
         # so every card re-embeds as new.
         logger.info(
@@ -463,8 +475,15 @@ def build_card_embeddings(
     else:
         _prune_orphans(conn, stats)
 
+    clear_index_build_incomplete(conn)
     logger.info(stats.summary())
     return stats
+
+
+def _has_no_hashes(conn: sqlite3.Connection) -> bool:
+    """Whether ``card_embedding_meta`` is empty (no vector recorded): the build starts empty."""
+    row = conn.execute(f"SELECT EXISTS(SELECT 1 FROM {CARD_EMBEDDING_META_TABLE})").fetchone()
+    return not row[0]
 
 
 def _coerce_json_list(raw: str | None) -> list[str]:

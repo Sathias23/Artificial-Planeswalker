@@ -42,6 +42,8 @@ from src.search.schema import (
     MANA_VALUE_COL,
     METADATA_COLS,
     create_card_embedding_meta_table,
+    index_build_incomplete,
+    mark_index_build_incomplete,
 )
 from tests.fixtures.embedder import FakeEmbedder
 
@@ -494,7 +496,7 @@ def test_small_batch_size_converges_to_complete_index(tmp_path) -> None:
 
 
 def test_rebuild_clears_hashes_and_full_reembeds(tmp_path) -> None:
-    """AC5: drop card_vec + clear hashes ⇒ next build treats every card as new (model/dim swap)."""
+    """AC5: drop card_vec + clear hashes ⇒ next build treats every card as new (rebuild path)."""
     factory = _make_factory(tmp_path)
     conn = factory.get_connection()
     fake = FakeEmbedder()
@@ -819,6 +821,77 @@ def test_plain_build_recreates_an_index_of_another_dimension(tmp_path) -> None:
     vector = conn.execute(f"SELECT {EMBEDDING_COL} FROM {CARD_VEC_TABLE} LIMIT 1").fetchone()[0]
     assert len(vector) == EMBEDDING_DIM * 4  # float32
 
+    factory.close()
+
+
+class _FailsOnSecondChunk(FakeEmbedder):
+    """Embeds the first chunk, then raises: a build cut off part-way."""
+
+    def encode_batch(self, texts: list[str]) -> list[NDArray[np.float32]]:
+        if self.total_embedded:
+            raise RuntimeError("cut off")
+        return super().encode_batch(texts)
+
+
+def test_a_cut_off_build_from_empty_leaves_the_index_flagged_incomplete(tmp_path) -> None:
+    """A build that fills the index from empty flags it before writing; when it is cut off after
+    a chunk the flag stays, and the next completed build (which picks up where it stopped) clears
+    it."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    for i in range(4):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+
+    with pytest.raises(RuntimeError, match="cut off"):
+        build_card_embeddings(conn, _FailsOnSecondChunk(), batch_size=2)
+
+    assert _vec_count(conn) == 2
+    assert index_build_incomplete(conn)
+
+    stats = build_card_embeddings(conn, FakeEmbedder(), batch_size=2)
+
+    assert (stats.embedded_new, stats.skipped) == (2, 2)
+    assert not index_build_incomplete(conn)
+    factory.close()
+
+
+def test_the_recreate_of_an_older_models_index_is_flagged_while_it_runs(tmp_path) -> None:
+    """The flag is set before the recreate drops the older model's table, so a build cut off right
+    after it still reads as incomplete."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    for i in range(2):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {CARD_VEC_TABLE} USING vec0({CARD_ID_COL} TEXT PRIMARY KEY, "
+        f"{EMBEDDING_COL} float[384], " + ", ".join(f"{col} integer" for col in METADATA_COLS) + ")"
+    )
+    create_card_embedding_meta_table(conn)
+    conn.execute(f"INSERT INTO {CARD_EMBEDDING_META_TABLE} VALUES ('id-0', 'old-hash')")
+    conn.commit()
+
+    with pytest.raises(RuntimeError, match="cut off"):
+        build_card_embeddings(conn, _FailsOnSecondChunk(), batch_size=1)
+
+    assert stored_embedding_dim(conn) == EMBEDDING_DIM
+    assert index_build_incomplete(conn)
+    factory.close()
+
+
+def test_an_incremental_build_leaves_the_flag_as_it_found_it(tmp_path) -> None:
+    """A build over an index that already holds hashes does not flag it; a completed build clears
+    a flag left by an earlier cut-off one."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "id-0", name="Card 0", oracle_text="Text 0")
+    fake = FakeEmbedder()
+    build_card_embeddings(conn, fake)
+    assert not index_build_incomplete(conn)
+
+    mark_index_build_incomplete(conn)
+    build_card_embeddings(conn, fake)
+
+    assert not index_build_incomplete(conn)
     factory.close()
 
 

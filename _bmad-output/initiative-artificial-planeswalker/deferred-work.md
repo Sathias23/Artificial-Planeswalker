@@ -117,3 +117,7 @@ Fix findings Brad dropped at the board review; ids are those stamped in `review-
 
 - **No guard enforces that the companion never reads the collection.** The AST guard in `tests/unit/companion/test_import_boundary.py` bans only listed write methods. `get_owned_counts` sits in the allowed read set, and the module-level `collection_state_on_connection` and `owned_counts_on_connection` aren't in the pinned repository surface at all, so the epic's "nothing under `src/companion/` reads the collection storage" holds in today's code but nothing enforces it. The gap dates from story 14.2's reads.
 - **The `search_cards` `page_size` wording is wrong.** The skills' `search_cards` row and the tool docstring say `page_size` is "silently capped at 50", but the tool answers `invalid` above 50. The wording predates story 14.3.
+
+## Deferred from: code review of bug-meaning-based-searches-rank-close-matches-below-loose-ones-plan (2026-12-23)
+
+- **The recall eval's rank bars may not hold on Linux.** `_RANK_CASES` in `tests/integration/search/test_rag_eval.py` leaves one or two places of slack (bars 7 / 4 / 7 / 5 against observed 5 / 3 / 5 / 1), all measured on Windows; `recall-eval.yml` runs on `ubuntu-latest` and weekly. Unverified (medium if true): the first recall-eval run on the pushed branch settles it.

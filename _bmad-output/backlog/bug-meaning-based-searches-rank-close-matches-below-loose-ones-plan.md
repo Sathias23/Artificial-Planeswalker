@@ -199,3 +199,56 @@ context:
 ## Plan Change Log
 
 ## Review Triage Log
+
+## Code Review
+
+### 2026-12-23
+
+**Code review complete.** 2 `decision-needed` (both resolved by Brad 2026-12-23, now patches), 11 `patch`, 1 `defer`, 16 rejected (Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignment; no lens failed).
+
+- [x] [Review][Patch] (Decision resolved: Brad chose (a), 2026-12-23) A partly built index answers `ok` — the upgrade build drops the 384-dim `card_vec`, recreates it at 768 and commits per chunk, so from the first chunk on both tools answer `ok` over a subset: for the ~26 minutes of the build, and for good if it is cut off (a client timeout, a crash). The CHANGELOG says they answer `index_unavailable` until the build has run. Options: (a) a build-in-progress marker in `card_embedding_meta`, set before the recreate or a `rebuild`, cleared after the last chunk; while set, both tools answer `index_unavailable` saying a build is running or was interrupted and to re-run `build_search_index`; (b) build into a second table and swap it in at the end (no partial window; double the vector disk during the build; needs vec0 rename support checked); (c) leave the behaviour, correct the CHANGELOG and messages to say results are partial until the build finishes. Recommended: (a) — closes the silent-partial window, including after an interruption, with one meta row and no new status.
+- [x] [Review][Patch] (Decision resolved: Brad chose (a), 2026-12-23) Four existing queries rank lower on the real database — Divination 20th→140th, Serra Angel 26th→37th, Wrath of God 31st→36th, Sol Ring 3,907th→6,332nd; the CHANGELOG lists only the gains, and the ticket's model precondition ("no eval case regresses") was checked on the 9,022-card pool. Options: (a) accept them and add one CHANGELOG sentence naming the trade; (b) accept them silently; (c) don't accept, and reopen the model choice. Recommended: (a) — the gains are the ticket's goal, and a release note that names the trade is honest.
+- [x] [Review][Patch] `find_similar_cards` by name resolves 36 names shared by a game card and a non-game card to the non-game one (first row by id) and answers `not_found` ("Non-game cards ... are never indexed") for a playable, indexed card, e.g. Darkstar Augur (Standard-legal), Inferno, Proven Combatant, Bounty Hunter; prefer a game card among exact-name matches for the seed [src/mcp_server/tools/find_similar.py:_resolve_seed; src/data/repositories/card.py:788]
+- [x] [Review][Patch] CHANGELOG: an older server (e.g. an installed plugin) on the same `cards.db` errors on semantic search and its build fails once the new build recreates `card_vec` at 768 dims; say to upgrade every install on that data directory together [CHANGELOG.md]
+- [x] [Review][Patch] Model-free test that `semantic_search_cards` embeds the query with `encode_query`, not `encode` (an embedder whose two methods return different stored vectors; assert the top hit) [tests/integration/mcp_server/test_semantic_search_tool.py]
+- [x] [Review][Patch] Not-indexed seed test: remove the stale `# "isn't in the semantic index yet"` comment and assert the message names `build_search_index` [tests/integration/mcp_server/test_find_similar_tool.py:301]
+- [x] [Review][Patch] Skills' "Seed exists but isn't indexed" bullet tells the agent to give a build hint; for a non-game seed it should point to `search_cards` / `lookup_card_by_name` instead [.claude/skills/magic-deckbuilding/SKILL.md:298; .claude/skills/synergy-discovery/SKILL.md]
+- [x] [Review][Patch] "small embedding model (~210 MB)" in LLM-facing text: drop "small" [src/mcp_server/server.py:1549; src/mcp_server/tools/messages.py:30; src/mcp_server/tools/build_search_index.py]
+- [x] [Review][Patch] `build_search_index` description: say a cut-off build picks up where it stopped when re-run [src/mcp_server/server.py:1545]
+- [x] [Review][Patch] `_RANK_CASES` comment's baseline ranks (11/6/10/15) don't say which baseline they are (the Implementation Notes' 13/6/12/17 keep non-game cards in) [tests/integration/search/test_rag_eval.py:404]
+- [x] [Review][Patch] Stale "(model/dim swap)" in the docstring of `test_rebuild_clears_hashes_and_full_reembeds` [tests/unit/search/test_index_builder.py:497]
+- [x] [Review][Defer] Rank bars have one or two places of slack and were measured on Windows; `recall-eval.yml` runs on `ubuntu-latest` [tests/integration/search/test_rag_eval.py:404; .github/workflows/recall-eval.yml:71] — deferred: maybe-false, medium if true (unverified); settled by the first recall-eval run on the pushed branch.
+
+**Patches applied (2026-12-25):**
+- The build-incomplete flag is a `card_index_state` table (one key, `build_incomplete`), not a
+  `card_embedding_meta` row, so the hash map, the orphan prune and the counts never see it. A
+  build sets it when it starts from an empty index (no stored hash: a first build, a `rebuild`, or
+  the recreate of an older model's index) and clears it whenever it returns; both tools check it
+  first among the index guards and answer `index_unavailable` with `INDEX_BUILD_INCOMPLETE_MESSAGE`.
+- The seed fix lives in `find_similar_cards` only: when the exact match is not indexed, another
+  exact match the index holds wins. `lookup_card_by_name` still resolves the first by id.
+- `synergy-discovery` already told the agent not to give the build hint for an unindexed seed; only
+  `magic-deckbuilding` changed.
+- Harness proof, tree staged first. Green control:
+  `full suite (-m 'not integration'): 4139 collected, 0 failed, exit 0`. Planted (flag check off in
+  both tools, flag set off in the builder, the seed preference off, the tool back on `encode`, the
+  not-indexed message without `build_search_index`):
+  `full suite (-m 'not integration'): 4139 collected, 7 failed, 0 errored, exit 1`, the 7 being
+  exactly the expected new or tightened tests. Restored with `git checkout --`;
+  `git diff --exit-code` clean.
+- Gates: ruff, ruff format, `mypy src/` on both platforms pass; real-model selection
+  (`-m integration` over `tests/integration/search/`, the semantic tool and the builder):
+  11 passed. `plugin/` regenerated.
+
+**Rejected:**
+- Same-dimension model swap not detected at query time (R2, R13) — low: unreachable with one model; a model-name meta row belongs with the next model change.
+- No rank case for `find_similar_cards` (R9) — false: the ticket sets no find_similar bar, by Brad's approval.
+- Index size, RAM and query latency undocumented (R7) — low: rarely read; a real fix means measuring.
+- Non-game paragraph in format-legality and mana-curve-analysis names a tool they don't list (R10) — low: harmless mention.
+- Malformed `legalities` / `card_faces` JSON aborts the build (R14) — false: the importer always writes a dict / list of dicts or NULL.
+- Real-database bars guarded only once, not in CI (R23) — low: BUG-11 asks for CI without the real database.
+- Integration proof run by hand, not through the probe harness (R24) — low: the harness runs only `-m "not integration"`.
+- "any face" read from the top-level type line (R25) — false: a multi-faced card's top-level type line joins its faces' with " // ".
+- No test that `search_cards` / `lookup_card_by_name` still find non-game cards (R26) — low: neither is touched.
+- Four skills edited, not five (R27) — false: the companion skill lists no search tools.
+- BUG-12 table in the plan, not the PR (R28) — low: the PR isn't written yet; it goes in the PR body.

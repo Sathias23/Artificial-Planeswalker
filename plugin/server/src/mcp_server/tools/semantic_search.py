@@ -36,6 +36,7 @@ from src.mcp_server.tools.card_search import mana_bounds_error
 from src.mcp_server.tools.messages import (
     COLLECTION_NOT_IMPORTED_MESSAGE,
     DATABASE_NOT_INITIALIZED_MESSAGE,
+    INDEX_BUILD_INCOMPLETE_MESSAGE,
     INDEX_NOT_BUILT_MESSAGE,
     INDEX_STALE_MESSAGE,
     owned_note,
@@ -49,6 +50,7 @@ from src.search.query import (
     index_is_stale,
     is_database_initialized,
 )
+from src.search.schema import index_build_incomplete
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +264,15 @@ def semantic_search_cards(
             status="database_not_initialized",
             query=query,
             message=DATABASE_NOT_INITIALIZED_MESSAGE,
+        )
+
+    # A build filling the index from empty is running or was cut off: the index holds only part of
+    # the cards, so answering from it would silently miss the rest.
+    if index_build_incomplete(conn):
+        return SemanticSearchResult(
+            status="index_unavailable",
+            query=query,
+            message=INDEX_BUILD_INCOMPLETE_MESSAGE,
         )
 
     # Guard the unbuilt/empty index BEFORE embedding: cards exist but ``card_vec`` has not been

@@ -40,6 +40,7 @@ from src.search.schema import (
     create_card_embedding_meta_table,
     create_card_vec_table,
     drop_card_vec_table,
+    index_build_incomplete,
     stored_embedding_dim,
 )
 
@@ -66,6 +67,7 @@ __all__ = [
     "get_card_vector",
     "get_embedder",
     "hybrid_search",
+    "index_build_incomplete",
     "is_non_game_card",
     "stored_embedding_dim",
     "strip_reminder_text",

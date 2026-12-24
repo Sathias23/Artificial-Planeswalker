@@ -26,6 +26,7 @@ from src.search import (
     get_embedder,
 )
 from src.search.embedder import reset_embedder
+from src.search.schema import mark_index_build_incomplete
 from tests.fixtures.embedder import FakeEmbedder
 
 
@@ -335,6 +336,53 @@ def test_index_unavailable_when_the_index_holds_an_older_models_vectors(tmp_path
     assert result.cards == []
     assert "build_search_index" in result.message
     assert "older embedding model" in result.message
+    factory.close()
+
+
+def test_index_unavailable_while_a_build_from_empty_is_unfinished(tmp_path) -> None:
+    """A running or cut-off build that fills the index from empty: the part it wrote is not
+    searched, and the model does not load; the answer names the tool that resumes the build."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "id-r", name="Red Card")
+    build_card_embeddings(conn, FakeEmbedder())
+    mark_index_build_incomplete(conn)
+
+    def _no_model() -> FakeEmbedder:
+        raise AssertionError("the model must not load for an index still being built")
+
+    result = semantic_search_cards(conn, _no_model, "draws cards when creatures die")
+
+    assert result.status == "index_unavailable"
+    assert result.cards == []
+    assert "cut off" in result.message
+    assert "build_search_index" in result.message
+    factory.close()
+
+
+def test_the_query_is_embedded_with_the_search_instruction(tmp_path) -> None:
+    """The tool embeds the query through ``encode_query`` (the model's search instruction), not
+    ``encode``: an embedder whose two methods land on different cards shows which one ran."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "id-query", name="Query Card", oracle_text="Q.")
+    _seed_card(conn, "id-plain", name="Plain Card", oracle_text="P.")
+    fake = FakeEmbedder()
+    build_card_embeddings(conn, fake)
+    query_card = _query_text("Query Card", oracle_text="Q.")
+    plain_card = _query_text("Plain Card", oracle_text="P.")
+
+    class _TwoWayEmbedder(FakeEmbedder):
+        def encode(self, text: str):
+            return fake.encode(plain_card)
+
+        def encode_query(self, text: str):
+            return fake.encode(query_card)
+
+    result = semantic_search_cards(conn, _TwoWayEmbedder(), "anything", limit=1)
+
+    assert result.status == "ok"
+    assert [hit.card.id for hit in result.cards] == ["id-query"]
     factory.close()
 
 

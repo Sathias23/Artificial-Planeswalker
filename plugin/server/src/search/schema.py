@@ -33,6 +33,15 @@ CARD_EMBEDDING_META_TABLE = "card_embedding_meta"
 #: The content-hash table reuses :data:`CARD_ID_COL` for its primary key (1:1 with ``card_vec``).
 CONTENT_HASH_COL = "content_hash"
 
+# --- Index build state ----------------------------------------------------------------------
+# ``card_index_state`` is a one-row-per-flag relational table on the same connection. Its one flag,
+# :data:`BUILD_INCOMPLETE_KEY`, is set while a build fills an index from empty (a first build, a
+# ``rebuild``, or the recreate an older model's index needs) and cleared when that build finishes,
+# so the search tools never answer from the part of an index a running or cut-off build has written.
+CARD_INDEX_STATE_TABLE = "card_index_state"
+#: The flag's key in :data:`CARD_INDEX_STATE_TABLE`.
+BUILD_INCOMPLETE_KEY = "build_incomplete"
+
 #: The ``float[N]`` vector declaration in ``card_vec``'s stored DDL; ``N`` is the dimension the
 #: table was created with.
 _VECTOR_DIM_RE = re.compile(r"float\[(\d+)\]")
@@ -237,3 +246,56 @@ def clear_card_embedding_meta(conn: sqlite3.Connection) -> None:
     conn.execute(f"DELETE FROM {CARD_EMBEDDING_META_TABLE}")
     conn.commit()
     logger.info("Cleared all rows from %s (rebuild path)", CARD_EMBEDDING_META_TABLE)
+
+
+def mark_index_build_incomplete(conn: sqlite3.Connection) -> None:
+    """Record that a build is filling the index from empty, before it writes or drops anything.
+
+    Committed at once, so a search tool on another connection sees the flag for the whole build
+    and, if the build is cut off, until the next build finishes.
+
+    Args:
+        conn: A ``sqlite3.Connection`` on the card database.
+    """
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {CARD_INDEX_STATE_TABLE} (key TEXT PRIMARY KEY)")
+    conn.execute(
+        f"INSERT OR IGNORE INTO {CARD_INDEX_STATE_TABLE} (key) VALUES (?)", (BUILD_INCOMPLETE_KEY,)
+    )
+    conn.commit()
+    logger.info("Marked the semantic index build as incomplete")
+
+
+def clear_index_build_incomplete(conn: sqlite3.Connection) -> None:
+    """Clear the flag :func:`mark_index_build_incomplete` set; a no-op when it is not set.
+
+    Args:
+        conn: A ``sqlite3.Connection`` on the card database.
+    """
+    if not index_build_incomplete(conn):
+        return
+    conn.execute(f"DELETE FROM {CARD_INDEX_STATE_TABLE} WHERE key = ?", (BUILD_INCOMPLETE_KEY,))
+    conn.commit()
+    logger.info("Cleared the semantic index build-incomplete flag")
+
+
+def index_build_incomplete(conn: sqlite3.Connection) -> bool:
+    """Return whether a build that fills the index from empty is running or was cut off.
+
+    Reads the flag :func:`mark_index_build_incomplete` sets; ``False`` when the state table does
+    not exist (an index no such build has touched).
+
+    Args:
+        conn: A ``sqlite3.Connection`` on the card database.
+
+    Returns:
+        ``True`` while the flag is set.
+    """
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (CARD_INDEX_STATE_TABLE,)
+    ).fetchone()
+    if table is None:
+        return False
+    row = conn.execute(
+        f"SELECT 1 FROM {CARD_INDEX_STATE_TABLE} WHERE key = ?", (BUILD_INCOMPLETE_KEY,)
+    ).fetchone()
+    return row is not None

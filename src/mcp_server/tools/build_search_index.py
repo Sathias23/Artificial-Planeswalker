@@ -2,7 +2,7 @@
 
 The companion to ``initialize_database``: once the card data is imported, this builds the
 ``card_vec`` embedding index that powers ``semantic_search_cards`` / ``find_similar_cards``. It is a
-separate, explicit step because it is heavier — it downloads a small (~210 MB) embedding model on
+separate, explicit step because it is heavier — it downloads an embedding model (~210 MB) on
 first run and embeds every card. Like the relational tools it guards an un-imported database
 gracefully (``database_not_initialized``); the build itself is idempotent/incremental (a card
 whose composite text hash is unchanged is not re-embedded, and if only its colour flags or mana

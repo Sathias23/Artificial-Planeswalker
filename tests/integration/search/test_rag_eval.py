@@ -400,7 +400,9 @@ _WHOLE_CORPUS = 50
 #: One rank case: ``(case_id, query, expected_card_name, filters, bar, observed)``. The case passes
 #: while the expected card ranks at or above ``bar`` (1 = first); ``observed`` is the rank the fix
 #: measured on 2026-12-23 (bge-base-en-v1.5, face text, the query instruction). The previous
-#: recipe ranked them 11 / 6 / 10 / 15 here. Steps 1 to 3 are the bug's reproduction steps.
+#: recipe (bge-small-en-v1.5, no face text, no query instruction) ranked them 11 / 6 / 10 / 15 here
+#: with non-game cards left out, and 13 / 6 / 12 / 17 with them in, as master indexed them. Steps
+#: 1 to 3 are the bug's reproduction steps.
 _RANK_CASES: list[tuple[str, str, str, dict[str, Any], int, int]] = [
     ("step-1", "draws cards when creatures die", "Midnight Reaper", {}, 7, 5),
     (
