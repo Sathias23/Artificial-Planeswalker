@@ -11,6 +11,7 @@ from typing import NamedTuple
 import sqlite_vec
 
 from src.data.import_state import is_import_in_progress_sync
+from src.search.build_lock import index_build_lock
 from src.search.embedder import EMBEDDING_DIM, MODEL_NAME, Embedder
 from src.search.schema import (
     CARD_EMBEDDING_META_TABLE,
@@ -344,8 +345,17 @@ def build_card_embeddings(
     *,
     batch_size: int = 1000,
     limit: int | None = None,
+    rebuild: bool = False,
 ) -> BuildStatistics:
     """Build (or incrementally update) the ``card_vec`` semantic index from the ``cards`` table.
+
+    The whole build, ``rebuild``'s drop included, runs under the database's build lock
+    (:func:`~src.search.build_lock.index_build_lock`): a second build on the same database, from
+    this process or another, raises
+    :class:`~src.search.build_lock.IndexBuildInProgressError` before it reads or writes anything.
+    Two overlapping builds would each classify cards against the hashes they loaded at the start,
+    and the one that finished first would clear the build-incomplete flag while the other was
+    still filling the index.
 
     Self-bootstrapping (ensures both ``card_vec`` and ``card_embedding_meta`` exist; a stored
     ``card_vec`` whose vector dimension is not :data:`~src.search.embedder.EMBEDDING_DIM`, left by
@@ -392,12 +402,16 @@ def build_card_embeddings(
         batch_size: Cards read (and upper-bounded per ``encode_batch`` call) per chunk.
         limit: If set, only the first ``limit`` cards are processed (fast dev/test runs). The
             prune still runs: it removes only rows whose card is gone, never unprocessed ones.
+        rebuild: Drop ``card_vec`` and clear the content hashes first, so every card re-embeds as
+            new. A model change does not need it: the hash names the model.
 
     Returns:
         A :class:`BuildStatistics` with processed / new / changed / skipped / excluded /
         refreshed / pruned counts and timing.
 
     Raises:
+        IndexBuildInProgressError: If another build holds the database's build lock; nothing has
+            been read or written.
         sqlite3.OperationalError: If ``conn`` lacks the sqlite-vec extension, or on a write error
             (the in-flight chunk is rolled back and the error re-raised).
         ValueError: If the embedder returns a vector whose dimensionality is not
@@ -410,24 +424,40 @@ def build_card_embeddings(
         >>> stats.processed
         200
     """
+    with index_build_lock(conn):
+        return _build_locked(conn, embedder, batch_size=batch_size, limit=limit, rebuild=rebuild)
+
+
+def _build_locked(
+    conn: sqlite3.Connection,
+    embedder: Embedder,
+    *,
+    batch_size: int,
+    limit: int | None,
+    rebuild: bool,
+) -> BuildStatistics:
+    """The body of :func:`build_card_embeddings`, run while it holds the database's build lock."""
     create_card_embedding_meta_table(conn)
     stored_dim = stored_embedding_dim(conn)
     recreate = stored_dim is not None and stored_dim != EMBEDDING_DIM
-    if recreate or _has_no_hashes(conn):
+    if rebuild or recreate or _has_no_hashes(conn):
         # Filling the index from empty (a first build, a rebuild, or the recreate below): flag it
         # first, so the search tools answer index_unavailable rather than search the part written
         # so far; the flag outlives a cut-off build and the next completed build clears it.
         mark_index_build_incomplete(conn)
-    if recreate:
+    if rebuild or recreate:
         # vec0 cannot ALTER a vector column: recreate it, and drop the hashes of the old vectors
         # so every card re-embeds as new.
-        logger.info(
-            "Recreating %s: it holds %d-dim vectors from an older embedding model; this model "
-            "makes %d-dim vectors",
-            CARD_VEC_TABLE,
-            stored_dim,
-            EMBEDDING_DIM,
-        )
+        if recreate:
+            logger.info(
+                "Recreating %s: it holds %d-dim vectors from an older embedding model; this "
+                "model makes %d-dim vectors",
+                CARD_VEC_TABLE,
+                stored_dim,
+                EMBEDDING_DIM,
+            )
+        else:
+            logger.info("Rebuilding %s: dropping it and clearing its hashes", CARD_VEC_TABLE)
         drop_card_vec_table(conn)
         clear_card_embedding_meta(conn)
     create_card_vec_table(conn)

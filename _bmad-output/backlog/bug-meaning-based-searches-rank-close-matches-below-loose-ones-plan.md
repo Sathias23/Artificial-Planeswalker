@@ -240,6 +240,29 @@ context:
   (`-m integration` over `tests/integration/search/`, the semantic tool and the builder):
   11 passed. `plugin/` regenerated.
 
+**Greptile on PR #155 (2026-12-25), 1 finding, P1, fixed:**
+- [x] [Review][Patch] Overlapping builds clear the build-incomplete flag early. A plain build that
+  loaded the hashes before a `rebuild` dropped the index skips cards the new index lacks, then
+  clears the flag while the rebuild is still filling it, so both tools search part of the cards
+  (and stay that way if the rebuild is cut off). Two MCP sessions, or the CLI beside one, can run
+  builds on one `cards.db` [src/search/index_builder.py:478]. Fix: `src/search/build_lock.py`
+  holds an OS file lock beside the database (`cards.db.index-build.lock`; `flock` / `LK_NBLCK`, as
+  the companion's instance lock) for the whole of `build_card_embeddings`, which now takes
+  `rebuild` and does the drop itself, after setting the flag and under the lock (the tool and the
+  CLI no longer drop the table first). A build that finds the lock taken raises
+  `IndexBuildInProgressError` before reading or writing; the tool answers the new
+  `build_in_progress` status and the CLI exits 1. The CLI now also resolves the embedder before a
+  `--rebuild` drops anything, as the tool already did.
+- Harness proof, tree staged first. Green control:
+  `full suite (-m 'not integration'): 4147 collected, 0 failed, exit 0`. Planted (the lock a
+  no-op, and `rebuild` no longer setting the flag):
+  `full suite (-m 'not integration'): 4147 collected, 5 failed, 0 errored, exit 1`, the 5 being
+  exactly the new lock tests (plain build, rebuild, another process, the tool's
+  `build_in_progress`) and the cut-off-rebuild flag test. Restored with `git checkout --`;
+  `git diff --exit-code` clean.
+- Gates: ruff, ruff format, `mypy src/` on win32 and linux pass; `pytest` 4195 passed, 2 skipped;
+  real-model selection 11 passed. `plugin/` regenerated.
+
 **Rejected:**
 - Same-dimension model swap not detected at query time (R2, R13) — low: unreachable with one model; a model-name meta row belongs with the next model change.
 - No rank case for `find_similar_cards` (R9) — false: the ticket sets no find_similar bar, by Brad's approval.

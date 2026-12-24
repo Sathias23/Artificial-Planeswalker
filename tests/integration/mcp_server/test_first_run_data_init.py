@@ -12,6 +12,7 @@ model download):
   ``index_unavailable`` once cards exist but the index does not).
 """
 
+import sqlite3
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,7 @@ from src.mcp_server.tools.messages import DATABASE_NOT_INITIALIZED_MESSAGE
 from src.mcp_server.tools.semantic_search import semantic_search_cards
 from src.mcp_server.tools.view_deck import view_deck
 from src.search import ConnectionFactory, compose_card_text
+from src.search.build_lock import index_build_lock
 from src.search.query import index_is_populated
 from tests.fixtures.embedder import FakeEmbedder
 from tests.fixtures.server_seams import fake_importer, importer_card
@@ -260,6 +262,25 @@ async def test_build_search_index_builds_when_cards_present(
         assert result.cards_indexed == 3
         assert index_is_populated(factory.get_connection()) is True
     finally:
+        factory.close()
+
+
+async def test_build_search_index_answers_build_in_progress_when_another_build_runs(
+    seeded_card_db: async_sessionmaker[AsyncSession], card_db_path: Path
+) -> None:
+    """A second build on the same database (another session, or the CLI) answers
+    ``build_in_progress`` and leaves the first build's index alone, ``rebuild`` included."""
+    factory = ConnectionFactory(db_path=str(card_db_path))
+    other = sqlite3.connect(card_db_path)
+    try:
+        assert build_search_index(factory, embedder=FakeEmbedder()).status == "ok"
+        with index_build_lock(other):
+            result = build_search_index(factory, embedder=FakeEmbedder(), rebuild=True)
+        assert result.status == "build_in_progress"
+        assert "already running" in result.message
+        assert index_is_populated(factory.get_connection()) is True
+    finally:
+        other.close()
         factory.close()
 
 

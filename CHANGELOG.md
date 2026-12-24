@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stopped. The other tools are unaffected. Upgrade every install that shares the card database (the
   data directory) at the same time: once the new build has run, an older version's semantic tools
   and its `build_search_index` answer `error` on that database.
+- **One search index build at a time per card database.** Two builds on the same database (two
+  sessions, or a session and `scripts/build_card_embeddings.py`) could overlap, and a plain build
+  could then mark a `rebuild` finished while it was still filling the index, so both semantic tools
+  searched a part of the cards. A build that finds another running now answers the new
+  `build_in_progress` status (the script exits with an error) and changes nothing.
 
 ## [0.10.0] - 2026-12-23
 

@@ -29,11 +29,8 @@ from pathlib import Path
 
 from src.search import (
     ConnectionFactory,
+    IndexBuildInProgressError,
     build_card_embeddings,
-    clear_card_embedding_meta,
-    create_card_embedding_meta_table,
-    create_card_vec_table,
-    drop_card_vec_table,
     get_embedder,
 )
 
@@ -128,22 +125,19 @@ Examples:
             )
             return 1
 
-        if args.rebuild:
-            logger.info("--rebuild: dropping card_vec, recreating, and clearing content hashes")
-            drop_card_vec_table(conn)
-            create_card_vec_table(conn)
-            create_card_embedding_meta_table(conn)  # ensure it exists before clearing
-            clear_card_embedding_meta(conn)
-
         # Composition root: the real process-lifetime embedder singleton (downloads the model
-        # once on first use into the persistent FASTEMBED_CACHE_DIR).
+        # once on first use into the persistent FASTEMBED_CACHE_DIR). Resolved before the build,
+        # so a failed download cannot follow a --rebuild's drop of a working index.
         embedder = get_embedder()
 
+        # --rebuild drops card_vec and clears the content hashes inside the build, under the
+        # database's build lock, so it cannot pull the index out from under another build.
         stats = build_card_embeddings(
             conn,
             embedder,
             batch_size=args.batch_size,
             limit=args.limit,
+            rebuild=args.rebuild,
         )
 
         print("\n" + "=" * 70)
@@ -163,6 +157,14 @@ Examples:
 
         logger.info("Embedding index build completed successfully")
         return 0
+
+    except IndexBuildInProgressError:
+        logger.error(
+            "Another semantic index build is already running on %s (an MCP session or another "
+            "run of this script); nothing was changed. Wait for it to finish.",
+            factory.db_path,
+        )
+        return 1
 
     except KeyboardInterrupt:
         logger.warning("Build interrupted by user")

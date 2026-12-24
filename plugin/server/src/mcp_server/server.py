@@ -1559,7 +1559,9 @@ def build_server(
         format) are left out of the index, and any it held are removed. Each build also removes
         the vectors of cards no longer in the database (after an ``initialize_database`` update
         has dropped rows). If the card data hasn't been imported yet it returns
-        ``database_not_initialized`` (run ``initialize_database`` first).
+        ``database_not_initialized`` (run ``initialize_database`` first). One build runs at a
+        time per card database: if another is already running (another session, or the
+        command-line script), it returns ``build_in_progress`` and changes nothing.
 
         Args:
             rebuild: Drop and fully rebuild the index from scratch (normally leave ``False``: an
@@ -1568,7 +1570,8 @@ def build_server(
         Returns:
             A result whose ``status`` is ``ok`` (index built — see ``cards_indexed`` /
             ``cards_skipped`` / ``cards_refreshed`` / ``cards_excluded`` / ``cards_pruned``),
-            ``database_not_initialized`` (import the cards first), or ``error``.
+            ``database_not_initialized`` (import the cards first), ``build_in_progress`` (another
+            build is running; wait for it), or ``error``.
         """
         # Off the loop: the whole build (connection, embedder resolution, embedding) runs in a
         # worker thread so other tool calls are answered while it works.

@@ -9,6 +9,9 @@ bottom drives the real fastembed model and is marked accordingly). Mirrors ``tes
 
 import json
 import sqlite3
+import subprocess
+import sys
+import textwrap
 
 import numpy as np
 import pytest
@@ -30,6 +33,7 @@ from src.search import (
     stored_embedding_dim,
     strip_reminder_text,
 )
+from src.search.build_lock import IndexBuildInProgressError, build_lock_path, index_build_lock
 from src.search.embedder import EMBEDDING_DIM, reset_embedder
 from src.search.query import hybrid_search
 from src.search.schema import (
@@ -504,7 +508,7 @@ def test_rebuild_clears_hashes_and_full_reembeds(tmp_path) -> None:
         _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
     build_card_embeddings(conn, fake)
 
-    # Simulate the CLI --rebuild sequence (drop+recreate card_vec, clear content hashes).
+    # The schema helpers alone (an older caller's --rebuild sequence) still force a full re-embed.
     drop_card_vec_table(conn)
     create_card_vec_table(conn)
     clear_card_embedding_meta(conn)
@@ -515,6 +519,39 @@ def test_rebuild_clears_hashes_and_full_reembeds(tmp_path) -> None:
     assert stats.skipped == 0
     assert _vec_count(conn) == 4
 
+    factory.close()
+
+
+def test_rebuild_argument_reembeds_every_card(tmp_path) -> None:
+    """``rebuild=True`` drops the index and its hashes itself, so every card re-embeds as new."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    fake = FakeEmbedder()
+    for i in range(3):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+    build_card_embeddings(conn, fake)
+
+    stats = build_card_embeddings(conn, fake, rebuild=True)
+
+    assert (stats.embedded_new, stats.skipped) == (3, 0)
+    assert _vec_count(conn) == 3
+    assert not index_build_incomplete(conn)
+    factory.close()
+
+
+def test_a_cut_off_rebuild_leaves_the_index_flagged_incomplete(tmp_path) -> None:
+    """A rebuild sets the flag before it drops the index, even though hashes were stored."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    for i in range(4):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+    build_card_embeddings(conn, FakeEmbedder())
+
+    with pytest.raises(RuntimeError, match="cut off"):
+        build_card_embeddings(conn, _FailsOnSecondChunk(), batch_size=2, rebuild=True)
+
+    assert _vec_count(conn) == 2
+    assert index_build_incomplete(conn)
     factory.close()
 
 
@@ -893,6 +930,121 @@ def test_an_incremental_build_leaves_the_flag_as_it_found_it(tmp_path) -> None:
 
     assert not index_build_incomplete(conn)
     factory.close()
+
+
+# --- One build at a time per database ------------------------------------------------------
+
+
+def test_a_plain_build_refuses_while_another_build_holds_the_lock(tmp_path) -> None:
+    """The overlap that let a plain build clear a rebuild's flag: while another build holds the
+    database's lock (a rebuild part-way through, flag set), a plain build changes nothing, and in
+    particular leaves the flag set."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    for i in range(3):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+    fake = FakeEmbedder()
+    build_card_embeddings(conn, fake)
+    mark_index_build_incomplete(conn)  # the other build is filling the index
+
+    other = sqlite3.connect(tmp_path / "cards.db")
+    try:
+        with index_build_lock(other):
+            with pytest.raises(IndexBuildInProgressError):
+                build_card_embeddings(conn, fake)
+    finally:
+        other.close()
+
+    assert index_build_incomplete(conn)
+    assert fake.total_embedded == 3  # only the first build embedded anything
+    factory.close()
+
+
+def test_a_rebuild_refuses_while_another_build_holds_the_lock(tmp_path) -> None:
+    """A refused rebuild drops nothing: the other build's index and hashes stay."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    for i in range(3):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+    build_card_embeddings(conn, FakeEmbedder())
+
+    other = sqlite3.connect(tmp_path / "cards.db")
+    try:
+        with index_build_lock(other):
+            with pytest.raises(IndexBuildInProgressError):
+                build_card_embeddings(conn, FakeEmbedder(), rebuild=True)
+    finally:
+        other.close()
+
+    assert _vec_count(conn) == 3
+    assert conn.execute(f"SELECT COUNT(*) FROM {CARD_EMBEDDING_META_TABLE}").fetchone()[0] == 3
+    assert not index_build_incomplete(conn)
+    factory.close()
+
+
+def test_a_build_releases_the_lock_when_it_returns_or_raises(tmp_path) -> None:
+    """The lock is held only for the build: after a completed and after a cut-off build, the next
+    build takes it."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    for i in range(4):
+        _seed_card(conn, f"id-{i}", name=f"Card {i}", oracle_text=f"Text {i}")
+
+    with pytest.raises(RuntimeError, match="cut off"):
+        build_card_embeddings(conn, _FailsOnSecondChunk(), batch_size=2)
+    build_card_embeddings(conn, FakeEmbedder())
+
+    with index_build_lock(conn):
+        pass
+    factory.close()
+
+
+def test_a_build_refuses_while_another_process_holds_the_lock(tmp_path) -> None:
+    """The lock is the OS's, not the process's: a build in another process (a second MCP session,
+    or the CLI) holding it makes this one refuse, and its exit frees it."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "id-0", name="Card 0", oracle_text="Text 0")
+    holder = textwrap.dedent(
+        """
+        import sqlite3, sys
+        from src.search.build_lock import index_build_lock
+        with index_build_lock(sqlite3.connect(sys.argv[1])):
+            print("held", flush=True)
+            sys.stdin.readline()
+        """
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", holder, str(tmp_path / "cards.db")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == "held"
+        with pytest.raises(IndexBuildInProgressError):
+            build_card_embeddings(conn, FakeEmbedder())
+    finally:
+        process.communicate(input="\n", timeout=30)
+
+    assert build_card_embeddings(conn, FakeEmbedder()).embedded_new == 1
+    factory.close()
+
+
+def test_the_lock_sits_beside_the_database_file(tmp_path) -> None:
+    """One lock per database file, named after it; an in-memory database has none."""
+    conn = sqlite3.connect(tmp_path / "cards.db")
+    memory = sqlite3.connect(":memory:")
+    try:
+        path = build_lock_path(conn)
+        assert path is not None
+        assert path.name == "cards.db.index-build.lock"
+        assert path.parent.resolve() == tmp_path.resolve()
+        assert build_lock_path(memory) is None
+    finally:
+        conn.close()
+        memory.close()
 
 
 # --- Optional: real fastembed end-to-end ---------------------------------------------------
