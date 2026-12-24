@@ -45,7 +45,9 @@ from src.mcp_server.tools.card_search import SearchCardSummary, mana_bounds_erro
 from src.mcp_server.tools.messages import (
     COLLECTION_NOT_IMPORTED_MESSAGE,
     DATABASE_NOT_INITIALIZED_MESSAGE,
+    INDEX_BUILD_INCOMPLETE_MESSAGE,
     INDEX_NOT_BUILT_MESSAGE,
+    INDEX_STALE_MESSAGE,
     ambiguous_lookup_message,
     owned_note,
     semantic_cap_note,
@@ -57,8 +59,10 @@ from src.search.query import (
     get_card_vector,
     hybrid_search,
     index_is_populated,
+    index_is_stale,
     is_database_initialized,
 )
+from src.search.schema import CARD_ID_COL, CARD_VEC_TABLE, index_build_incomplete
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +102,11 @@ class SimilarCardsResult(BaseModel):
     Attributes:
         status: ``ok`` (``cards`` populated), ``empty`` (seed resolved/indexed but nothing survived
             the filters/exclusion), ``invalid`` (a parameter failed validation), ``not_found`` (the
-            seed matched no card, or matched a card that isn't in the semantic index yet), or
+            seed matched no card, or matched a card that isn't in the semantic index: a non-game
+            card, which the index leaves out, or a card added since the last build), or
             ``ambiguous`` (the name matched multiple distinct Oracle cards — see ``matches``),
-            ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet),
+            ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet, or
+            was built by an older embedding model),
             ``database_not_initialized`` (no card data yet), ``collection_not_imported`` (asked
             for ``include_owned`` or ``owned_only`` with no collection imported — run
             ``import_collection``; no cards and no seed), or ``error`` (the card database or the
@@ -262,6 +268,12 @@ def _resolve_seed(
     ``found`` (1) / ``ambiguous`` (>1). Every value is bound as a parameter. Assumes the inputs
     were normalized + validated (exactly one of ``card_name`` / ``card_id`` non-``None``).
 
+    One departure from ``lookup_card_by_name``: when the exact match is a card the index does not
+    hold, another exact match it does hold wins (:func:`_indexed_exact_match`). A token, emblem or
+    other non-game card can share its name with a playable card (Darkstar Augur, Inferno), and the
+    first by id may be the non-game one, which is never indexed; without this the seed would answer
+    ``not_found`` for a playable card the index holds.
+
     Args:
         conn: The sync sqlite-vec ``ConnectionFactory`` connection (also sees ``cards``).
         card_name: The seed name (exact-or-partial), or ``None`` when resolving by id.
@@ -293,6 +305,8 @@ def _resolve_seed(
     resolution = resolve_name_on_connection(conn, card_name, _SEED_COLUMNS)
     if resolution.card is not None:
         only = resolution.card
+        if not _is_indexed(conn, only[0]):
+            only = _indexed_exact_match(conn, card_name.strip()) or only
         return _SeedResolution(
             status="found",
             card_id=only[0],
@@ -311,6 +325,26 @@ def _resolve_seed(
         matches=[_summary_from_row(row, CardSummary) for row in resolution.matches],
         message=ambiguous_lookup_message(card_name, resolution, card_id_hint=True),
     )
+
+
+def _is_indexed(conn: sqlite3.Connection, card_id: str) -> bool:
+    """Whether ``card_vec`` holds a vector for ``card_id`` (a primary-key point lookup)."""
+    row = conn.execute(
+        f"SELECT 1 FROM {CARD_VEC_TABLE} WHERE {CARD_ID_COL} = ?", (card_id,)
+    ).fetchone()
+    return row is not None
+
+
+def _indexed_exact_match(conn: sqlite3.Connection, name: str) -> Any | None:
+    """The first card by id whose ``name`` or ``printed_name`` is ``name`` (``NOCASE``) and that
+    the index holds, or ``None``. Exact matches are few (one row per Oracle card that shares the
+    name), so each is checked with a point lookup."""
+    rows = conn.execute(
+        f"SELECT {_SEED_COLUMN_SQL} FROM cards "
+        "WHERE name = ? COLLATE NOCASE OR printed_name = ? COLLATE NOCASE ORDER BY id",
+        (name, name),
+    ).fetchall()
+    return next((row for row in rows if _is_indexed(conn, row[0])), None)
 
 
 def find_similar_cards(
@@ -397,11 +431,21 @@ def find_similar_cards(
             status="database_not_initialized", message=DATABASE_NOT_INITIALIZED_MESSAGE
         )
 
+    # A build filling the index from empty is running or was cut off: the index holds only part of
+    # the cards, so the alternatives would silently miss the rest.
+    if index_build_incomplete(conn):
+        return SimilarCardsResult(
+            status="index_unavailable", message=INDEX_BUILD_INCOMPLETE_MESSAGE
+        )
+
     # Guard the unbuilt/empty index up front: without ``card_vec`` the seed still resolves on the
     # ``cards`` table, but ``get_card_vector`` would then raise a raw OperationalError. Surface a
     # build-the-index hint instead so the skills suite stays graceful (G3).
     if not index_is_populated(conn):
         return SimilarCardsResult(status="index_unavailable", message=INDEX_NOT_BUILT_MESSAGE)
+    # An older model's vectors are not comparable with what the next build writes: rebuild first.
+    if index_is_stale(conn):
+        return SimilarCardsResult(status="index_unavailable", message=INDEX_STALE_MESSAGE)
 
     # Before the seed resolves: an answer that cannot read the collection names no seed.
     state = collection_state_on_connection(conn) if include_owned or owned_only else None
@@ -437,8 +481,10 @@ def find_similar_cards(
             status="not_found",
             seed=seed.summary,
             message=(
-                f"Found '{seed.summary.name}' but it isn't in the semantic index yet, so similar "
-                f"cards can't be computed.{seed_note}"
+                f"Found '{seed.summary.name}' but it isn't in the semantic index, so similar cards "
+                "can't be computed. Non-game cards (tokens, emblems, memorabilia, Vanguard, "
+                "planes, schemes and the like) are never indexed; any other card is indexed by "
+                f"the next `build_search_index`.{seed_note}"
             ),
             collection_imported_at=imported_at,
         )

@@ -19,8 +19,11 @@ import json
 import math
 import sqlite3
 
+import sqlite_vec
+
 from src.mcp_server.tools.find_similar import SimilarCardsResult, find_similar_cards
 from src.search import ConnectionFactory, build_card_embeddings, create_card_vec_table
+from src.search.schema import mark_index_build_incomplete
 from tests.fixtures.embedder import FakeEmbedder
 
 
@@ -313,7 +316,7 @@ def test_not_found_for_card_present_but_not_indexed(tmp_path) -> None:
     assert result.cards == []
     assert result.seed is not None  # seed was found in cards; only the vector is missing
     assert result.seed.name == "Ghost Card"
-    assert "index" in result.message.lower()  # "isn't in the semantic index yet"
+    assert "build_search_index" in result.message  # the next build indexes it
     factory.close()
 
 
@@ -434,4 +437,135 @@ def test_index_unavailable_when_card_vec_empty(tmp_path) -> None:
 
     result = find_similar_cards(conn, card_name="Anything")
     assert result.status == "index_unavailable"
+    factory.close()
+
+
+def test_index_unavailable_while_a_build_from_empty_is_unfinished(tmp_path) -> None:
+    """A running or cut-off build that fills the index from empty: the part it wrote is not
+    searched; the answer says the build hasn't finished and names the tool that resumes it."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "seed", name="Seed Card", oracle_text="A.")
+    _seed_card(conn, "alt", name="Alt Card", oracle_text="B.")
+    build_card_embeddings(conn, FakeEmbedder())
+    mark_index_build_incomplete(conn)
+
+    result = find_similar_cards(conn, card_name="Seed Card")
+
+    assert result.status == "index_unavailable"
+    assert result.cards == []
+    assert result.seed is None
+    assert "cut off" in result.message
+    assert "build_search_index" in result.message
+    factory.close()
+
+
+def test_index_unavailable_when_the_index_holds_an_older_models_vectors(tmp_path) -> None:
+    """BUG-13: a 384-dim index left by the older model answers a run-the-build hint."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "seed", name="Seed Card", oracle_text="A.")
+    conn.execute(
+        "CREATE VIRTUAL TABLE card_vec USING vec0(card_id TEXT PRIMARY KEY, embedding float[384], "
+        "mana_value integer, color_w integer, color_u integer, color_b integer, "
+        "color_r integer, color_g integer)"
+    )
+    conn.execute(
+        "INSERT INTO card_vec VALUES (?, ?, 1, 0, 0, 0, 0, 0)",
+        ("seed", sqlite_vec.serialize_float32([0.1] * 384)),
+    )
+    conn.commit()
+
+    result = find_similar_cards(conn, card_name="Seed Card")
+
+    assert result.status == "index_unavailable"
+    assert result.cards == []
+    assert "build_search_index" in result.message
+    assert "older embedding model" in result.message
+    factory.close()
+
+
+# --- Non-game cards: never an alternative, and a non-game seed is not indexed (BUG-06) -------
+
+
+def _seed_token_and_game_cards(conn: sqlite3.Connection) -> None:
+    _seed_card(
+        conn,
+        "token",
+        name="Zombie Knight",
+        type_line="Token Creature — Zombie Knight",
+        oracle_text="Menace",
+        legalities={"standard": "not_legal"},
+    )
+    for i in range(3):
+        _seed_card(
+            conn,
+            f"game-{i}",
+            name=f"Game Card {i}",
+            oracle_text=f"Text {i}.",
+            legalities={"modern": "legal"},
+        )
+
+
+def test_a_non_game_card_is_never_an_alternative(tmp_path) -> None:
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_token_and_game_cards(conn)
+    build_card_embeddings(conn, FakeEmbedder())
+
+    result = find_similar_cards(conn, card_name="Game Card 0", limit=10)
+
+    assert result.status == "ok"
+    assert {hit.card.name for hit in result.cards} == {"Game Card 1", "Game Card 2"}
+    factory.close()
+
+
+def test_a_non_game_seed_answers_not_found_with_the_seed_echoed(tmp_path) -> None:
+    """The token resolves on ``cards`` but has no vector: the existing seed-echoing not_found,
+    whose message says non-game cards are never indexed."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_token_and_game_cards(conn)
+    build_card_embeddings(conn, FakeEmbedder())
+
+    result = find_similar_cards(conn, card_name="Zombie Knight")
+
+    assert result.status == "not_found"
+    assert result.cards == []
+    assert result.seed is not None
+    assert result.seed.name == "Zombie Knight"
+    assert "Non-game cards" in result.message
+    factory.close()
+
+
+def test_a_name_shared_with_a_non_game_card_seeds_from_the_game_card(tmp_path) -> None:
+    """A token that shares a playable card's name and comes first by id (as Darkstar Augur's does
+    on the real database) is not indexed: the seed is the playable card, and alternatives come
+    back."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(
+        conn,
+        "a-token",
+        name="Darkstar Augur",
+        type_line="Token Creature — Bat Warlock",
+        oracle_text="Flying",
+        legalities={"standard": "not_legal"},
+    )
+    _seed_card(
+        conn,
+        "b-game",
+        name="Darkstar Augur",
+        type_line="Creature — Bat Warlock",
+        oracle_text="Offspring {B}. Flying.",
+        legalities={"standard": "legal"},
+    )
+    _seed_card(conn, "c-alt", name="Alt Card", oracle_text="B.", legalities={"modern": "legal"})
+    build_card_embeddings(conn, FakeEmbedder())
+
+    result = find_similar_cards(conn, card_name="darkstar augur")
+
+    assert result.status == "ok"
+    assert result.seed is not None and result.seed.id == "b-game"
+    assert {hit.card.id for hit in result.cards} == {"c-alt"}
     factory.close()

@@ -1,6 +1,6 @@
-"""Integration test: the real fastembed Embedder loads and yields stable 384-dim float32 vectors.
+"""Integration test: the real fastembed Embedder loads and yields stable 768-dim float32 vectors.
 
-Marked ``integration`` because the first run downloads the bge-small-en-v1.5 model (~80 MB) into
+Marked ``integration`` because the first run downloads the bge-base-en-v1.5 model (~210 MB) into
 the persistent cache dir; subsequent runs load from cache and are fully offline. Deselect with
 ``-m "not integration"``.
 """
@@ -13,7 +13,7 @@ from src.search.embedder import reset_embedder
 from tests.fixtures.real_data import MODEL_CACHE_DIR
 
 # The persistent model cache (snapshotted at import, before the root fixture repoints the data
-# dir) so the ~80 MB model is downloaded once and shared with the running server, rather than
+# dir) so the ~210 MB model is downloaded once and shared with the running server, rather than
 # re-fetched into a throwaway tmp_path.
 _CACHE_DIR = MODEL_CACHE_DIR
 
@@ -28,8 +28,8 @@ def real_embedder():
 
 
 @pytest.mark.integration
-def test_real_model_encodes_stable_384_float32(real_embedder) -> None:
-    """AC5: the real model loads and produces a stable 384-dim float32 vector (single + batch)."""
+def test_real_model_encodes_stable_768_float32(real_embedder) -> None:
+    """AC5: the real model loads and produces a stable 768-dim float32 vector (single + batch)."""
     first = real_embedder.encode("Lightning Bolt")
     assert isinstance(first, np.ndarray)
     assert first.shape == (EMBEDDING_DIM,)
@@ -39,7 +39,7 @@ def test_real_model_encodes_stable_384_float32(real_embedder) -> None:
     second = real_embedder.encode("Lightning Bolt")
     assert np.array_equal(first, second)
 
-    # Batch: one 384-dim float32 vector per input, in input order.
+    # Batch: one 768-dim float32 vector per input, in input order.
     batch = real_embedder.encode_batch(["Lightning Bolt", "Counterspell"])
     assert len(batch) == 2
     for vec in batch:

@@ -2,9 +2,10 @@
 
 The **first sync tool helper**: it validates inputs gracefully (mirroring ``card_search.py``'s
 ``ok``/``empty``/``invalid`` contract), embeds the natural-language query via the
-:class:`~src.search.embedder.Embedder` (symmetric plain ``encode`` — *not* a query-specific
-embedding), runs :func:`~src.search.query.hybrid_search` (KNN + ``vec0`` metadata
-pre-filter + JOIN-to-``cards`` legality/games + oracle de-dup), and projects each
+:class:`~src.search.embedder.Embedder` (``encode_query``: the model's search instruction in front
+of the query, while card text is embedded as is), runs
+:func:`~src.search.query.hybrid_search` (KNN + ``vec0`` metadata pre-filter + JOIN-to-``cards``
+legality/games + oracle de-dup), and projects each
 :class:`~src.search.query.CardHit` to a lightweight ``CardSummary`` wrapped with its vec0
 ``distance``. Unlike the card and deck tools this is **synchronous** over a
 :class:`~src.search.connection.ConnectionFactory` connection (the vector index is reachable only on
@@ -35,7 +36,9 @@ from src.mcp_server.tools.card_search import mana_bounds_error
 from src.mcp_server.tools.messages import (
     COLLECTION_NOT_IMPORTED_MESSAGE,
     DATABASE_NOT_INITIALIZED_MESSAGE,
+    INDEX_BUILD_INCOMPLETE_MESSAGE,
     INDEX_NOT_BUILT_MESSAGE,
+    INDEX_STALE_MESSAGE,
     owned_note,
     semantic_cap_note,
 )
@@ -44,8 +47,10 @@ from src.search.query import (
     ColorMode,
     hybrid_search,
     index_is_populated,
+    index_is_stale,
     is_database_initialized,
 )
+from src.search.schema import index_build_incomplete
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +91,8 @@ class SemanticSearchResult(BaseModel):
     Attributes:
         status: ``ok`` (``cards`` populated), ``empty`` (a valid query/filters with no surviving
             matches), ``invalid`` (a query/filter value failed validation),
-            ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet),
+            ``index_unavailable`` (the ``card_vec`` semantic index has not been built yet, or
+            was built by an older embedding model),
             ``database_not_initialized`` (no card data yet), ``collection_not_imported`` (asked
             for ``include_owned`` or ``owned_only`` with no collection imported — run
             ``import_collection``; no cards), or ``error`` (the card database, the
@@ -188,10 +194,11 @@ def semantic_search_cards(
     """Embed a natural-language query and return ranked, hybrid-filtered card hits.
 
     Validates first (returning ``status="invalid"`` rather than raising), embeds the query via
-    :meth:`~src.search.embedder.Embedder.encode` (symmetric plain embedding — the same path the
-    index builder used for card text), then delegates to :func:`~src.search.query.hybrid_search`
-    and projects each :class:`~src.search.query.CardHit` to a :class:`SemanticCardHit`. Stateless:
-    every call is self-contained (``format``/``games`` are per-call parameters).
+    :meth:`~src.search.embedder.Embedder.encode_query` (the model's search instruction plus the
+    query; the index builder embeds card text without it), then delegates to
+    :func:`~src.search.query.hybrid_search` and projects each
+    :class:`~src.search.query.CardHit` to a :class:`SemanticCardHit`. Stateless: every call is
+    self-contained (``format``/``games`` are per-call parameters).
 
     Args:
         conn: A sync ``sqlite3.Connection`` from
@@ -217,7 +224,8 @@ def semantic_search_cards(
 
     Returns:
         A :class:`SemanticSearchResult` with ``status`` of ``ok`` / ``empty`` / ``invalid`` /
-        ``index_unavailable`` (the ``card_vec`` index has not been built yet) /
+        ``index_unavailable`` (the ``card_vec`` index has not been built yet, or holds an older
+        model's vectors) /
         ``database_not_initialized`` / ``collection_not_imported``.
 
     Raises:
@@ -258,6 +266,15 @@ def semantic_search_cards(
             message=DATABASE_NOT_INITIALIZED_MESSAGE,
         )
 
+    # A build filling the index from empty is running or was cut off: the index holds only part of
+    # the cards, so answering from it would silently miss the rest.
+    if index_build_incomplete(conn):
+        return SemanticSearchResult(
+            status="index_unavailable",
+            query=query,
+            message=INDEX_BUILD_INCOMPLETE_MESSAGE,
+        )
+
     # Guard the unbuilt/empty index BEFORE embedding: cards exist but ``card_vec`` has not been
     # built (it is built by ``build_search_index``, never committed). Surface a usable status so the
     # skills suite gets a build-the-index hint instead of a raw OperationalError (G3).
@@ -266,6 +283,14 @@ def semantic_search_cards(
             status="index_unavailable",
             query=query,
             message=INDEX_NOT_BUILT_MESSAGE,
+        )
+    # An index of an older model's vectors cannot be queried with this model's: a KNN across the
+    # two dimensions fails inside sqlite-vec. Point at the build that recreates it.
+    if index_is_stale(conn):
+        return SemanticSearchResult(
+            status="index_unavailable",
+            query=query,
+            message=INDEX_STALE_MESSAGE,
         )
 
     # The collection last, still before the model loads: counts or the filter need one imported.
@@ -282,7 +307,7 @@ def semantic_search_cards(
     # Resolved only now, past every guard: loading the model is the expensive (first run: a
     # download) step, and an install whose index is not built yet must not pay it to learn that.
     resolved_embedder = embedder() if callable(embedder) else embedder
-    query_vector = resolved_embedder.encode(query)
+    query_vector = resolved_embedder.encode_query(query)
     hits = hybrid_search(
         conn,
         query_vector,

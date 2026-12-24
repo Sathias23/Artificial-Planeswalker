@@ -1,6 +1,7 @@
 """``card_vec`` ``vec0`` schema: create/drop the sqlite-vec virtual table keyed to ``cards``."""
 
 import logging
+import re
 import sqlite3
 
 from src.search.embedder import EMBEDDING_DIM
@@ -9,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 # --- Schema identifiers (single source of truth for the index pipeline) --------------------
 # The index builder and search tools import these rather than hardcoding the
-# table/column names; the vector dimension comes from EMBEDDING_DIM — never 384.
+# table/column names; the vector dimension comes from EMBEDDING_DIM — never a literal.
 CARD_VEC_TABLE = "card_vec"
 CARD_ID_COL = "card_id"
 EMBEDDING_COL = "embedding"
@@ -31,6 +32,19 @@ METADATA_COLS = (MANA_VALUE_COL, *COLOR_COLS)
 CARD_EMBEDDING_META_TABLE = "card_embedding_meta"
 #: The content-hash table reuses :data:`CARD_ID_COL` for its primary key (1:1 with ``card_vec``).
 CONTENT_HASH_COL = "content_hash"
+
+# --- Index build state ----------------------------------------------------------------------
+# ``card_index_state`` is a one-row-per-flag relational table on the same connection. Its one flag,
+# :data:`BUILD_INCOMPLETE_KEY`, is set while a build fills an index from empty (a first build, a
+# ``rebuild``, or the recreate an older model's index needs) and cleared when that build finishes,
+# so the search tools never answer from the part of an index a running or cut-off build has written.
+CARD_INDEX_STATE_TABLE = "card_index_state"
+#: The flag's key in :data:`CARD_INDEX_STATE_TABLE`.
+BUILD_INCOMPLETE_KEY = "build_incomplete"
+
+#: The ``float[N]`` vector declaration in ``card_vec``'s stored DDL; ``N`` is the dimension the
+#: table was created with.
+_VECTOR_DIM_RE = re.compile(r"float\[(\d+)\]")
 
 
 def _build_create_ddl() -> str:
@@ -91,6 +105,37 @@ def create_card_vec_table(conn: sqlite3.Connection) -> None:
     conn.execute(ddl)
     conn.commit()
     logger.info("Ensured %s vec0 table exists (dim=%s)", CARD_VEC_TABLE, EMBEDDING_DIM)
+
+
+def stored_embedding_dim(conn: sqlite3.Connection) -> int | None:
+    """Return the vector dimension the stored ``card_vec`` table was created with.
+
+    Read from the table's DDL in ``sqlite_master`` (its ``float[N]`` column), so it needs no
+    sqlite-vec extension and reads no vector. A table built by an older embedding model declares
+    that model's dimension; comparing the answer with
+    :data:`~src.search.embedder.EMBEDDING_DIM` is how the build knows to recreate it and the search
+    tools know not to query it.
+
+    Args:
+        conn: Any ``sqlite3.Connection`` on the card database.
+
+    Returns:
+        The declared dimension, or ``None`` when ``card_vec`` does not exist (or declares no
+        ``float[N]`` column).
+
+    Example:
+        >>> from src.search import ConnectionFactory
+        >>> conn = ConnectionFactory(db_path="./data/cards.db").get_connection()
+        >>> stored_embedding_dim(conn)  # doctest: +SKIP
+        768
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (CARD_VEC_TABLE,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    match = _VECTOR_DIM_RE.search(row[0])
+    return int(match.group(1)) if match else None
 
 
 def drop_card_vec_table(conn: sqlite3.Connection) -> None:
@@ -168,12 +213,14 @@ def create_card_embedding_meta_table(conn: sqlite3.Connection) -> None:
 def clear_card_embedding_meta(conn: sqlite3.Connection) -> None:
     """Delete every stored content hash — the mandatory first step of the ``--rebuild`` path.
 
-    The content hash detects *text* changes only; a model or ``EMBEDDING_DIM`` change leaves
-    every card's text (and hash) identical, so without clearing the hashes a post-model-swap
-    rebuild would classify every card as "unchanged" and **silently skip them all**. The NFR10
-    rebuild therefore runs ``drop_card_vec_table`` → :func:`create_card_vec_table` →
-    ``clear_card_embedding_meta`` → full re-embed. Clearing the hashes makes the next build see
-    "no stored hash → new → embed" for every card.
+    Every hash names the vector it was recorded with, so once ``card_vec`` is dropped the hashes
+    must go too, or the next build would classify every card as "unchanged" and **silently skip
+    them all** against an empty table. The rebuild therefore runs ``drop_card_vec_table`` →
+    :func:`create_card_vec_table` → ``clear_card_embedding_meta`` → full re-embed, and the
+    builder does the same when the stored table's dimension differs from
+    :data:`~src.search.embedder.EMBEDDING_DIM`. Clearing the hashes makes the next build see
+    "no stored hash → new → embed" for every card. (A model swap that keeps the dimension needs
+    none of this: the model name is part of every hash, so a plain build re-embeds every card.)
 
     Idempotent and safe on an absent table is **not** guaranteed here (a missing table raises);
     the builder/CLI always ensures the table exists first via
@@ -199,3 +246,56 @@ def clear_card_embedding_meta(conn: sqlite3.Connection) -> None:
     conn.execute(f"DELETE FROM {CARD_EMBEDDING_META_TABLE}")
     conn.commit()
     logger.info("Cleared all rows from %s (rebuild path)", CARD_EMBEDDING_META_TABLE)
+
+
+def mark_index_build_incomplete(conn: sqlite3.Connection) -> None:
+    """Record that a build is filling the index from empty, before it writes or drops anything.
+
+    Committed at once, so a search tool on another connection sees the flag for the whole build
+    and, if the build is cut off, until the next build finishes.
+
+    Args:
+        conn: A ``sqlite3.Connection`` on the card database.
+    """
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {CARD_INDEX_STATE_TABLE} (key TEXT PRIMARY KEY)")
+    conn.execute(
+        f"INSERT OR IGNORE INTO {CARD_INDEX_STATE_TABLE} (key) VALUES (?)", (BUILD_INCOMPLETE_KEY,)
+    )
+    conn.commit()
+    logger.info("Marked the semantic index build as incomplete")
+
+
+def clear_index_build_incomplete(conn: sqlite3.Connection) -> None:
+    """Clear the flag :func:`mark_index_build_incomplete` set; a no-op when it is not set.
+
+    Args:
+        conn: A ``sqlite3.Connection`` on the card database.
+    """
+    if not index_build_incomplete(conn):
+        return
+    conn.execute(f"DELETE FROM {CARD_INDEX_STATE_TABLE} WHERE key = ?", (BUILD_INCOMPLETE_KEY,))
+    conn.commit()
+    logger.info("Cleared the semantic index build-incomplete flag")
+
+
+def index_build_incomplete(conn: sqlite3.Connection) -> bool:
+    """Return whether a build that fills the index from empty is running or was cut off.
+
+    Reads the flag :func:`mark_index_build_incomplete` sets; ``False`` when the state table does
+    not exist (an index no such build has touched).
+
+    Args:
+        conn: A ``sqlite3.Connection`` on the card database.
+
+    Returns:
+        ``True`` while the flag is set.
+    """
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (CARD_INDEX_STATE_TABLE,)
+    ).fetchone()
+    if table is None:
+        return False
+    row = conn.execute(
+        f"SELECT 1 FROM {CARD_INDEX_STATE_TABLE} WHERE key = ?", (BUILD_INCOMPLETE_KEY,)
+    ).fetchone()
+    return row is not None

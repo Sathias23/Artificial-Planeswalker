@@ -14,7 +14,9 @@ import math
 import sqlite3
 
 import pytest
+import sqlite_vec
 
+from src.mcp_server.tools.build_search_index import build_search_index
 from src.mcp_server.tools.semantic_search import SemanticSearchResult, semantic_search_cards
 from src.search import (
     ConnectionFactory,
@@ -24,6 +26,7 @@ from src.search import (
     get_embedder,
 )
 from src.search.embedder import reset_embedder
+from src.search.schema import mark_index_build_incomplete
 from tests.fixtures.embedder import FakeEmbedder
 
 
@@ -299,6 +302,134 @@ def test_index_unavailable_when_card_vec_empty(tmp_path) -> None:
 
     result = semantic_search_cards(conn, fake, "anything")
     assert result.status == "index_unavailable"
+    factory.close()
+
+
+def _older_model_index(conn: sqlite3.Connection, card_id: str) -> None:
+    """Leave ``card_vec`` as the 384-dim model built it: one vector, for ``card_id``."""
+    conn.execute(
+        "CREATE VIRTUAL TABLE card_vec USING vec0(card_id TEXT PRIMARY KEY, embedding float[384], "
+        "mana_value integer, color_w integer, color_u integer, color_b integer, "
+        "color_r integer, color_g integer)"
+    )
+    conn.execute(
+        "INSERT INTO card_vec VALUES (?, ?, 1, 0, 0, 0, 0, 0)",
+        (card_id, sqlite_vec.serialize_float32([0.1] * 384)),
+    )
+    conn.commit()
+
+
+def test_index_unavailable_when_the_index_holds_an_older_models_vectors(tmp_path) -> None:
+    """BUG-13: an upgraded install whose index is not rebuilt gets a run-the-build hint, before
+    the model loads, rather than sqlite-vec's dimension-mismatch error."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "id-r", name="Red Card")
+    _older_model_index(conn, "id-r")
+
+    def _no_model() -> FakeEmbedder:
+        raise AssertionError("the model must not load for an index it cannot query")
+
+    result = semantic_search_cards(conn, _no_model, "draws cards when creatures die")
+
+    assert result.status == "index_unavailable"
+    assert result.cards == []
+    assert "build_search_index" in result.message
+    assert "older embedding model" in result.message
+    factory.close()
+
+
+def test_index_unavailable_while_a_build_from_empty_is_unfinished(tmp_path) -> None:
+    """A running or cut-off build that fills the index from empty: the part it wrote is not
+    searched, and the model does not load; the answer names the tool that resumes the build."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "id-r", name="Red Card")
+    build_card_embeddings(conn, FakeEmbedder())
+    mark_index_build_incomplete(conn)
+
+    def _no_model() -> FakeEmbedder:
+        raise AssertionError("the model must not load for an index still being built")
+
+    result = semantic_search_cards(conn, _no_model, "draws cards when creatures die")
+
+    assert result.status == "index_unavailable"
+    assert result.cards == []
+    assert "cut off" in result.message
+    assert "build_search_index" in result.message
+    factory.close()
+
+
+def test_the_query_is_embedded_with_the_search_instruction(tmp_path) -> None:
+    """The tool embeds the query through ``encode_query`` (the model's search instruction), not
+    ``encode``: an embedder whose two methods land on different cards shows which one ran."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(conn, "id-query", name="Query Card", oracle_text="Q.")
+    _seed_card(conn, "id-plain", name="Plain Card", oracle_text="P.")
+    fake = FakeEmbedder()
+    build_card_embeddings(conn, fake)
+    query_card = _query_text("Query Card", oracle_text="Q.")
+    plain_card = _query_text("Plain Card", oracle_text="P.")
+
+    class _TwoWayEmbedder(FakeEmbedder):
+        def encode(self, text: str):
+            return fake.encode(plain_card)
+
+        def encode_query(self, text: str):
+            return fake.encode(query_card)
+
+    result = semantic_search_cards(conn, _TwoWayEmbedder(), "anything", limit=1)
+
+    assert result.status == "ok"
+    assert [hit.card.id for hit in result.cards] == ["id-query"]
+    factory.close()
+
+
+def test_never_returns_a_non_game_card(tmp_path) -> None:
+    """BUG-05: a token whose text is the query itself is still not a result; the game card is."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    fake = FakeEmbedder()
+    token_type = "Token Creature — Zombie Knight"
+    _seed_card(
+        conn,
+        "id-token",
+        name="Zombie Knight",
+        type_line=token_type,
+        oracle_text="Menace",
+        legalities={"standard": "not_legal"},
+    )
+    _seed_card(conn, "id-game", name="Midnight Reaper", legalities={"modern": "legal"})
+    build_card_embeddings(conn, fake)
+
+    result = semantic_search_cards(
+        conn, fake, _query_text("Zombie Knight", type_line=token_type, oracle_text="Menace")
+    )
+
+    assert result.status == "ok"
+    assert [hit.card.name for hit in result.cards] == ["Midnight Reaper"]
+    factory.close()
+
+
+def test_build_search_index_reports_the_non_game_cards_it_left_out(tmp_path) -> None:
+    """The build tool counts the left-out cards in ``cards_excluded`` and says so."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    _seed_card(
+        conn,
+        "id-token",
+        name="Zombie Knight",
+        type_line="Token Creature — Zombie Knight",
+        legalities={"standard": "not_legal"},
+    )
+    _seed_card(conn, "id-game", name="Midnight Reaper", legalities={"modern": "legal"})
+
+    result = build_search_index(factory, embedder=FakeEmbedder())
+
+    assert result.status == "ok"
+    assert (result.cards_indexed, result.cards_excluded) == (1, 1)
+    assert "Left out 1 non-game card (tokens" in result.message
     factory.close()
 
 

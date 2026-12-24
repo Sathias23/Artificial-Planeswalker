@@ -339,6 +339,11 @@ against `src/mcp_server/` ground truth and a live dry-run.)
 | `search_cards` | `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `types?`, `keywords?`, `oracle_text?`, `mana_value_min/max?`, `rarity?`, `format?`, `games?`, `page`, `page_size` (**silently capped at 50, not rejected**), `include_owned?` (each card's `owned_count` from the imported collection, 0 if unowned, plus `collection_imported_at` on the answer), `owned_only?` (only cards the collection holds, each counted; `total_count`/`total_pages` count owned cards only) | `ok` (`cards[]` + pagination) · `empty` · `invalid` · `database_not_initialized` · `collection_not_imported` (`include_owned`/`owned_only` with nothing imported — run `import_collection`; no cards) · `error` |
 | `semantic_search_cards` | `query`, `colors?`, `color_mode?`, `mana_value_min/max?`, `format?`, `games?`, `limit` (default 10, **max 50**), `include_owned?` (each hit's `owned_count` from the imported collection beside its `distance`, 0 if unowned, plus `collection_imported_at` on the answer), `owned_only?` (only cards the collection holds, each counted) | `ok` (`cards[]`, each a `card` + `distance`, nearest-first) · `empty` · `invalid` · `database_not_initialized` · `index_unavailable` · `collection_not_imported` (`include_owned`/`owned_only` with nothing imported — run `import_collection`; no cards) · `error` |
 
+**Non-game cards are left out of semantic search:** `semantic_search_cards` and `find_similar_cards`
+never return tokens, emblems, memorabilia, Vanguard, planes, schemes, conspiracies or dungeons
+(cards legal in no format), and such a seed answers `not_found` with `seed` populated;
+`search_cards` and `lookup_card_by_name` still find them.
+
 **`validate_deck` report specifics (carry these exactly):**
 
 - **`format` must be a valid Scryfall key** (see the list above). The tool lowercases and trims it (case

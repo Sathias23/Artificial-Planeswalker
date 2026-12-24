@@ -38,6 +38,7 @@ from src.search.query import (
     get_card_vector,
     hybrid_search,
     index_is_populated,
+    index_is_stale,
 )
 from tests.fixtures.embedder import FakeEmbedder, seed_ranked_cards
 
@@ -171,6 +172,25 @@ def test_index_is_populated_true_after_build(tmp_path) -> None:
     _seed_card(conn, "id-r", name="Red Card", oracle_text="Burn.", colors=["R"], cmc=3.0)
     build_card_embeddings(conn, FakeEmbedder())
     assert index_is_populated(conn) is True
+    factory.close()
+
+
+# --- index_is_stale: an older embedding model's index (BUG-13) ------------------------------
+
+
+def test_index_is_stale_only_for_another_dimension(tmp_path) -> None:
+    """No table and a current-dimension table read as not stale; a 384-dim one reads as stale."""
+    factory = _make_factory(tmp_path)
+    conn = factory.get_connection()
+    assert index_is_stale(conn) is False
+    create_card_vec_table(conn)
+    assert index_is_stale(conn) is False
+
+    conn.execute("DROP TABLE card_vec")
+    conn.execute(
+        "CREATE VIRTUAL TABLE card_vec USING vec0(card_id TEXT PRIMARY KEY, embedding float[384])"
+    )
+    assert index_is_stale(conn) is True
     factory.close()
 
 

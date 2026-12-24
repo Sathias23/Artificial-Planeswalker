@@ -3,11 +3,14 @@
 A single offline stand-in for :class:`~src.search.embedder.Embedder`, consolidating the per-file
 copies that previously lived in ``test_query.py``, ``test_index_builder.py``,
 ``test_semantic_search_tool.py``, ``test_find_similar_tool.py``, and ``integration/conftest.py``
-(Pre-Epic-3 Targeted Gate G1). Each *distinct* composite text maps to a distinct one-hot 384-dim
-``float32`` vector (stable per instance), so KNN nearest-neighbour assertions are exact and a
-changed text yields a different vector — all without loading the ~80 MB ONNX model or any network.
-One instance holds at most 384 distinct texts; the 385th raises ``ValueError`` rather than
-silently reusing a vector.
+(Pre-Epic-3 Targeted Gate G1). Each *distinct* composite text maps to a distinct one-hot
+``EMBEDDING_DIM`` ``float32`` vector (stable per instance), so KNN nearest-neighbour assertions are
+exact and a changed text yields a different vector — all without loading the ~210 MB ONNX model or
+any network. One instance holds at most ``EMBEDDING_DIM`` distinct texts; the next raises
+``ValueError`` rather than silently reusing a vector.
+
+Both fakes' ``encode_query`` is their ``encode``: no search instruction is added, so a test that
+keys a card's vector on a query's text still finds it.
 
 :class:`RankedEmbedder` is the other stand-in, for tests that need thousands of cards in a strict
 nearest-first order (one-hot vectors are all equidistant from each other, so they tie).
@@ -31,8 +34,8 @@ class FakeEmbedder:
     Identical text yields the identical vector (distance 0 to itself and to a duplicate printing
     with the same text), so KNN nearest-neighbour assertions are exact without loading the model.
     Implements the full :class:`~src.search.embedder.Embedder` surface used by tests — ``dim``,
-    ``encode``, and ``encode_batch`` — and tracks ``total_embedded`` (consumed by the index-builder
-    tests; harmlessly unused elsewhere).
+    ``encode``, ``encode_query`` and ``encode_batch`` — and tracks ``total_embedded`` (consumed
+    by the index-builder tests; harmlessly unused elsewhere).
     """
 
     def __init__(self) -> None:
@@ -56,6 +59,9 @@ class FakeEmbedder:
 
     def encode(self, text: str) -> NDArray[np.float32]:
         return self._vector_for(text)
+
+    def encode_query(self, text: str) -> NDArray[np.float32]:
+        return self.encode(text)
 
     def encode_batch(self, texts: list[str]) -> list[NDArray[np.float32]]:
         self.total_embedded += len(texts)
@@ -106,6 +112,9 @@ class RankedEmbedder:
 
     def encode(self, text: str) -> NDArray[np.float32]:
         return self._vector_at(self._ranks[text])
+
+    def encode_query(self, text: str) -> NDArray[np.float32]:
+        return self.encode(text)
 
     def encode_batch(self, texts: list[str]) -> list[NDArray[np.float32]]:
         self.total_embedded += len(texts)

@@ -1,7 +1,7 @@
 name: Recall eval
 
 # The semantic-search tests that need the real fastembed model, kept out of ci.yml so the required
-# checks stay model-free (no ~80 MB download can red or slow an unrelated PR).
+# checks stay model-free (no ~210 MB download can red or slow an unrelated PR).
 #
 # WHY IT EXISTS. AGENTS.md names one silent-degradation risk: fastembed ships a quantized model, and
 # a search or ranking change, a fastembed bump in uv.lock, or a new upload to the model's Hugging
@@ -10,7 +10,8 @@ name: Recall eval
 #
 # WHAT IT RUNS. The integration-marked tests in the selection below: the recall sanity eval, the
 # real-model embedder test, the semantic-search tool's ranking test and the index builder's end-to-
-# end test. The recall eval includes one owned-only case over a made-up collection. Each builds its
+# end test. The recall eval includes one owned-only case over a made-up collection, and the rank
+# cases and non-game sweep of backlog bug 15 over real distractor cards. Each builds its
 # own tmp_path database, so no cards.db is needed. The assessment benchmark (tests/integration/
 # logic/) stays local: it reads the operator's real cards.db.
 #
@@ -68,8 +69,8 @@ jobs:
   recall:
     name: semantic recall eval (real model)
     runs-on: ubuntu-latest
-    # A cold run is a model download plus six tests (about 15 s locally). The bound turns a
-    # stalled download or a hung test into a failure instead of the 6-hour default.
+    # A cold run is a model download (~210 MB) plus eleven tests (about 10 s locally, warm). The
+    # bound turns a stalled download or a hung test into a failure instead of the 6-hour default.
     timeout-minutes: 15
     env:
       # tests/fixtures/real_data.py snapshots this at import as the persistent model cache.

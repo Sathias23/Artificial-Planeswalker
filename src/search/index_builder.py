@@ -11,7 +11,8 @@ from typing import NamedTuple
 import sqlite_vec
 
 from src.data.import_state import is_import_in_progress_sync
-from src.search.embedder import EMBEDDING_DIM, Embedder
+from src.search.build_lock import index_build_lock
+from src.search.embedder import EMBEDDING_DIM, MODEL_NAME, Embedder
 from src.search.schema import (
     CARD_EMBEDDING_META_TABLE,
     CARD_ID_COL,
@@ -20,8 +21,13 @@ from src.search.schema import (
     CONTENT_HASH_COL,
     EMBEDDING_COL,
     METADATA_COLS,
+    clear_card_embedding_meta,
+    clear_index_build_incomplete,
     create_card_embedding_meta_table,
     create_card_vec_table,
+    drop_card_vec_table,
+    mark_index_build_incomplete,
+    stored_embedding_dim,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,11 +59,17 @@ _META_DELETE_SQL = f"DELETE FROM {CARD_EMBEDDING_META_TABLE} WHERE {CARD_ID_COL}
 #: Raw read over ``cards`` on the *same* sync connection — not the async ``CardRepository``
 #: (which has no bulk/stream read and would pull the async engine + ORM into this sync builder).
 _READ_CARDS_SQL = (
-    "SELECT id, name, type_line, mana_cost, oracle_text, keywords, colors, cmc FROM cards"
+    "SELECT id, name, type_line, mana_cost, oracle_text, keywords, colors, cmc, card_faces, "
+    "legalities FROM cards"
 )
 #: Colour letters (``W,U,B,R,G``) derived from :data:`COLOR_COLS` so the flag order can never
 #: drift from the schema's declared column order.
 _COLOR_LETTERS = tuple(col.rsplit("_", 1)[1].upper() for col in COLOR_COLS)
+
+
+#: One ``cards`` row as :data:`_READ_CARDS_SQL` reads it: ``id, name, type_line, mana_cost,
+#: oracle_text, keywords, colors, cmc, card_faces, legalities``.
+_CardRow = tuple[str, str, str, str, str, str | None, str | None, float, str | None, str | None]
 
 
 class _PendingCard(NamedTuple):
@@ -73,13 +85,14 @@ class _PendingCard(NamedTuple):
 class BuildStatistics:
     """Track counts + timing across an index build (mirrors ``ImportStatistics``).
 
-    Distinguishes the three classification outcomes the incremental builder produces —
-    ``embedded_new`` (no stored hash), ``embedded_changed`` (stored hash differed), and
-    ``skipped`` (hash unchanged) — plus ``pruned`` (orphan vectors whose card is gone, removed at
+    Distinguishes the four classification outcomes the incremental builder produces —
+    ``embedded_new`` (no stored hash), ``embedded_changed`` (stored hash differed), ``skipped``
+    (hash unchanged) and ``excluded`` (a non-game card, never embedded; see
+    :func:`is_non_game_card`) — plus ``pruned`` (orphan vectors whose card is gone, removed at
     the end of every build unless a first-run import is still in progress).
-    ``processed`` is every card read from ``cards`` (= new + changed + skipped). ``refreshed``
-    counts the subset of ``skipped`` whose filter metadata (``mana_value`` / colour flags) was
-    rewritten in place because ``colors`` or ``cmc`` changed while the text did not.
+    ``processed`` is every card read from ``cards`` (= new + changed + skipped + excluded).
+    ``refreshed`` counts the subset of ``skipped`` whose filter metadata (``mana_value`` / colour
+    flags) was rewritten in place because ``colors`` or ``cmc`` changed while the text did not.
 
     Example:
         >>> stats = BuildStatistics()
@@ -94,6 +107,7 @@ class BuildStatistics:
         self.embedded_new = 0
         self.embedded_changed = 0
         self.skipped = 0
+        self.excluded = 0
         self.refreshed = 0
         self.pruned = 0
         self.start_time = time.time()
@@ -119,14 +133,14 @@ class BuildStatistics:
         """Return a one-line human-readable summary of the build.
 
         Returns:
-            A formatted string with processed / new / changed / skipped / refreshed / pruned
-            counts plus elapsed time and throughput.
+            A formatted string with processed / new / changed / skipped / refreshed / excluded /
+            pruned counts plus elapsed time and throughput.
         """
         return (
             f"Build complete: {self.processed:,} processed, "
             f"{self.embedded_new:,} new, {self.embedded_changed:,} changed, "
             f"{self.skipped:,} skipped ({self.refreshed:,} metadata refreshed), "
-            f"{self.pruned:,} pruned, "
+            f"{self.excluded:,} non-game excluded, {self.pruned:,} pruned, "
             f"{self.elapsed_time():.1f}s ({self.cards_per_second():.1f} cards/sec)"
         )
 
@@ -180,6 +194,84 @@ def strip_reminder_text(oracle_text: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+#: The type words that mark a card nobody puts in a deck: memorabilia (``Card``), tokens, and the
+#: Vanguard, Planechase, Archenemy, Conspiracy and dungeon cards. Matched as whole words before the
+#: em dash of any face, so ``Planeswalker`` never matches ``Plane``.
+NON_GAME_TYPES = frozenset(
+    {
+        "Card",
+        "Token",
+        "Vanguard",
+        "Hero",
+        "Emblem",
+        "Scheme",
+        "Plane",
+        "Phenomenon",
+        "Conspiracy",
+        "Dungeon",
+    }
+)
+#: The legality values that put a card in a deck; any one of them in any format keeps a card in.
+_PLAYABLE_LEGALITIES = frozenset({"legal", "restricted"})
+
+
+def is_non_game_card(type_line: str | None, legalities_json: str | None) -> bool:
+    """Return whether a card is a non-game card, which the semantic index leaves out.
+
+    Non-game iff a type word before the em dash on any face (the type line split on ``" // "``)
+    is one of :data:`NON_GAME_TYPES` **and** the card is legal or restricted in no format. The
+    second condition is the safety check: a card any format lets you play is never left out,
+    whatever its type line says.
+
+    Args:
+        type_line: The card's type line (``cards.type_line``; ``None`` reads as empty).
+        legalities_json: The ``cards.legalities`` JSON text (format -> status); ``None``, empty or
+            JSON ``null`` read as "legal nowhere".
+
+    Returns:
+        ``True`` for a non-game card.
+
+    Example:
+        >>> is_non_game_card("Token Creature — Zombie Knight", '{"standard": "not_legal"}')
+        True
+        >>> is_non_game_card("Legendary Planeswalker — Jace", '{"standard": "not_legal"}')
+        False
+    """
+    words: set[str] = set()
+    for face in (type_line or "").split(" // "):
+        words.update(face.split("\u2014", 1)[0].split())
+    if not words & NON_GAME_TYPES:
+        return False
+    legalities: dict[str, str] | None = json.loads(legalities_json) if legalities_json else None
+    return not any(status in _PLAYABLE_LEGALITIES for status in (legalities or {}).values())
+
+
+def card_rules_text(oracle_text: str | None, card_faces_json: str | None) -> str:
+    """Return the rules text the index embeds for a card.
+
+    A card's own ``oracle_text`` when it has one; otherwise, for a multi-faced card whose rules
+    text lives only on its faces (a transforming or modal double-faced card), each face's
+    non-empty ``oracle_text`` in face order, joined with a newline.
+
+    Args:
+        oracle_text: ``cards.oracle_text`` (``None`` reads as empty).
+        card_faces_json: ``cards.card_faces`` JSON text (a list of face objects; ``None``, empty
+            or JSON ``null`` for a single-faced card).
+
+    Returns:
+        The rules text, ``""`` when neither the card nor its faces have any.
+
+    Example:
+        >>> card_rules_text("", '[{"oracle_text": "Flying"}, {"oracle_text": "Haste"}]')
+        'Flying\\nHaste'
+    """
+    if oracle_text:
+        return oracle_text
+    faces: list[dict[str, object]] | None = json.loads(card_faces_json) if card_faces_json else None
+    face_texts = [face.get("oracle_text") for face in faces or []]
+    return "\n".join(text for text in face_texts if isinstance(text, str) and text)
+
+
 def compose_card_text(
     name: str,
     type_line: str,
@@ -207,8 +299,9 @@ def compose_card_text(
         name: The card name (``cards.name``; always present).
         type_line: The type line (``cards.type_line``).
         mana_cost: The mana cost string, e.g. ``"{3}{G}"`` (``cards.mana_cost``; ``""`` for lands).
-        oracle_text: The oracle rules text (``cards.oracle_text``; may be ``""`` for vanilla cards).
-            Parenthetical reminder text is stripped before composition.
+        oracle_text: The rules text (:func:`card_rules_text`: ``cards.oracle_text``, or a
+            multi-faced card's face texts; may be ``""`` for vanilla cards). Parenthetical
+            reminder text is stripped before composition.
         keywords: The keyword ability list (``cards.keywords``); ``None`` must be coerced to ``[]``
             by the caller before calling this function.
 
@@ -225,25 +318,25 @@ def compose_card_text(
 
 
 def content_hash(text: str) -> str:
-    """Return the SHA-256 hex digest of ``text`` — the per-card change-detection signal.
+    """Return the per-card change-detection signal: SHA-256 of the model, dimension and ``text``.
 
-    A pure function of the **composite text only** (never the model name or ``EMBEDDING_DIM``):
-    it answers "did this card's embeddable text change since the last build?". It therefore does
-    **not** detect a model/dimension swap (the text, and so the hash, is unchanged) — that
-    migration is the explicit ``--rebuild`` path, which clears the stored hashes. See
-    :func:`~src.search.schema.clear_card_embedding_meta`.
+    It answers "was this card's stored vector made from this text by this model?". The text is
+    one input, so a card whose embeddable text changed re-embeds; :data:`MODEL_NAME` and
+    :data:`EMBEDDING_DIM` are the others (``B6-D3`` option a), so a model swap re-embeds every
+    card on the next plain build, with no ``--rebuild`` — even a swap that keeps the dimension.
 
     Args:
         text: The composite text from :func:`compose_card_text`.
 
     Returns:
-        A 64-character lowercase hex SHA-256 digest.
+        A 64-character lowercase hex SHA-256 digest of
+        ``f"{MODEL_NAME}\\n{EMBEDDING_DIM}\\n{text}"``.
 
     Example:
         >>> content_hash("Lightning Bolt") == content_hash("Lightning Bolt")
         True
     """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{MODEL_NAME}\n{EMBEDDING_DIM}\n{text}".encode()).hexdigest()
 
 
 def build_card_embeddings(
@@ -252,12 +345,25 @@ def build_card_embeddings(
     *,
     batch_size: int = 1000,
     limit: int | None = None,
+    rebuild: bool = False,
 ) -> BuildStatistics:
     """Build (or incrementally update) the ``card_vec`` semantic index from the ``cards`` table.
 
-    Self-bootstrapping (ensures both ``card_vec`` and ``card_embedding_meta`` exist), then streams
-    ``cards`` in chunks of ``batch_size``, composing :func:`compose_card_text` per card, hashing
-    it (:func:`content_hash`), and classifying each card against the stored hashes as **new**,
+    The whole build, ``rebuild``'s drop included, runs under the database's build lock
+    (:func:`~src.search.build_lock.index_build_lock`): a second build on the same database, from
+    this process or another, raises
+    :class:`~src.search.build_lock.IndexBuildInProgressError` before it reads or writes anything.
+    Two overlapping builds would each classify cards against the hashes they loaded at the start,
+    and the one that finished first would clear the build-incomplete flag while the other was
+    still filling the index.
+
+    Self-bootstrapping (ensures both ``card_vec`` and ``card_embedding_meta`` exist; a stored
+    ``card_vec`` whose vector dimension is not :data:`~src.search.embedder.EMBEDDING_DIM`, left by
+    an older embedding model, is dropped and its hashes cleared first, so every card re-embeds),
+    then streams ``cards`` in chunks of ``batch_size``. A non-game card (:func:`is_non_game_card`)
+    is never embedded, and a vector one already has is deleted. Every other card is composed by
+    :func:`compose_card_text` from its :func:`card_rules_text`, hashed (:func:`content_hash`),
+    and classified against the stored hashes as **new**,
     **changed**, or **unchanged**. Only new + changed cards are embedded (so a re-run re-embeds
     nothing if nothing changed). An unchanged card's stored filter metadata (``mana_value`` and
     the colour flags) is still compared against the current ``cmc``/``colors``, and rewritten
@@ -268,7 +374,11 @@ def build_card_embeddings(
     metadata-only refreshes are in-place ``UPDATE`` statements, and every embedded card's hash
     is UPSERTed into ``card_embedding_meta`` — atomically, so a card is hash-recorded iff its
     current vector is written. An interruption between chunks leaves completed chunks durable
-    and the index converges with no duplicates or orphan hashes on the next run.
+    and the index converges with no duplicates or orphan hashes on the next run. A build that
+    starts from an empty index (no stored hash, or the recreate above) first sets the
+    build-incomplete flag (:func:`~src.search.schema.mark_index_build_incomplete`), which the
+    search tools answer as ``index_unavailable``; every build that returns clears it, so a cut-off
+    build leaves it set until the next build finishes.
 
     Every build then **prunes**: it removes the ``card_vec``/``card_embedding_meta`` rows whose
     ``card_id`` is no longer in ``cards`` (cards an update's reconcile removed), so those
@@ -292,12 +402,16 @@ def build_card_embeddings(
         batch_size: Cards read (and upper-bounded per ``encode_batch`` call) per chunk.
         limit: If set, only the first ``limit`` cards are processed (fast dev/test runs). The
             prune still runs: it removes only rows whose card is gone, never unprocessed ones.
+        rebuild: Drop ``card_vec`` and clear the content hashes first, so every card re-embeds as
+            new. A model change does not need it: the hash names the model.
 
     Returns:
-        A :class:`BuildStatistics` with processed / new / changed / skipped / refreshed / pruned
-        counts and timing.
+        A :class:`BuildStatistics` with processed / new / changed / skipped / excluded /
+        refreshed / pruned counts and timing.
 
     Raises:
+        IndexBuildInProgressError: If another build holds the database's build lock; nothing has
+            been read or written.
         sqlite3.OperationalError: If ``conn`` lacks the sqlite-vec extension, or on a write error
             (the in-flight chunk is rolled back and the error re-raised).
         ValueError: If the embedder returns a vector whose dimensionality is not
@@ -310,8 +424,43 @@ def build_card_embeddings(
         >>> stats.processed
         200
     """
-    create_card_vec_table(conn)
+    with index_build_lock(conn):
+        return _build_locked(conn, embedder, batch_size=batch_size, limit=limit, rebuild=rebuild)
+
+
+def _build_locked(
+    conn: sqlite3.Connection,
+    embedder: Embedder,
+    *,
+    batch_size: int,
+    limit: int | None,
+    rebuild: bool,
+) -> BuildStatistics:
+    """The body of :func:`build_card_embeddings`, run while it holds the database's build lock."""
     create_card_embedding_meta_table(conn)
+    stored_dim = stored_embedding_dim(conn)
+    recreate = stored_dim is not None and stored_dim != EMBEDDING_DIM
+    if rebuild or recreate or _has_no_hashes(conn):
+        # Filling the index from empty (a first build, a rebuild, or the recreate below): flag it
+        # first, so the search tools answer index_unavailable rather than search the part written
+        # so far; the flag outlives a cut-off build and the next completed build clears it.
+        mark_index_build_incomplete(conn)
+    if rebuild or recreate:
+        # vec0 cannot ALTER a vector column: recreate it, and drop the hashes of the old vectors
+        # so every card re-embeds as new.
+        if recreate:
+            logger.info(
+                "Recreating %s: it holds %d-dim vectors from an older embedding model; this "
+                "model makes %d-dim vectors",
+                CARD_VEC_TABLE,
+                stored_dim,
+                EMBEDDING_DIM,
+            )
+        else:
+            logger.info("Rebuilding %s: dropping it and clearing its hashes", CARD_VEC_TABLE)
+        drop_card_vec_table(conn)
+        clear_card_embedding_meta(conn)
+    create_card_vec_table(conn)
 
     # 38k hashes is small — load them all once into memory for O(1) classification per card.
     stored_hashes: dict[str, str] = dict(
@@ -340,12 +489,14 @@ def build_card_embeddings(
             break
         _process_chunk(conn, embedder, rows, stored_hashes, stored_meta, stats)
         logger.info(
-            "Processed %d cards (new=%d changed=%d skipped=%d refreshed=%d) - %.1f cards/sec",
+            "Processed %d cards (new=%d changed=%d skipped=%d refreshed=%d excluded=%d) - "
+            "%.1f cards/sec",
             stats.processed,
             stats.embedded_new,
             stats.embedded_changed,
             stats.skipped,
             stats.refreshed,
+            stats.excluded,
             stats.cards_per_second(),
         )
 
@@ -354,8 +505,15 @@ def build_card_embeddings(
     else:
         _prune_orphans(conn, stats)
 
+    clear_index_build_incomplete(conn)
     logger.info(stats.summary())
     return stats
+
+
+def _has_no_hashes(conn: sqlite3.Connection) -> bool:
+    """Whether ``card_embedding_meta`` is empty (no vector recorded): the build starts empty."""
+    row = conn.execute(f"SELECT EXISTS(SELECT 1 FROM {CARD_EMBEDDING_META_TABLE})").fetchone()
+    return not row[0]
 
 
 def _coerce_json_list(raw: str | None) -> list[str]:
@@ -395,7 +553,7 @@ def _color_flags(colors: list[str]) -> tuple[int, ...]:
 def _process_chunk(
     conn: sqlite3.Connection,
     embedder: Embedder,
-    rows: list[tuple[str, str, str, str, str, str | None, str | None, float]],
+    rows: list[_CardRow],
     stored_hashes: dict[str, str],
     stored_meta: dict[str, tuple[int, ...]],
     stats: BuildStatistics,
@@ -404,30 +562,44 @@ def _process_chunk(
 
     A hash-unchanged card is never embedded, but its current ``(mana_value, *colour flags)`` is
     compared with the stored ``card_vec`` row and an in-place ``UPDATE`` is staged on mismatch,
-    inside the same per-chunk transaction as the inserts.
+    inside the same per-chunk transaction as the inserts. A non-game card is counted
+    ``excluded`` and never embedded; if the index already holds it, its vector and hash are
+    deleted in that same transaction (unlike the prune, this runs while an import is in
+    progress, since the card is present in ``cards``).
 
     Args:
         conn: The shared sync connection (reads + writes).
         embedder: The embedder whose ``encode_batch`` is called on the new/changed texts only.
         rows: One chunk of ``cards`` rows
-            (``id, name, type_line, mana_cost, oracle_text, keywords, colors, cmc``).
+            (``id, name, type_line, mana_cost, oracle_text, keywords, colors, cmc, card_faces,
+            legalities``).
         stored_hashes: ``{card_id: content_hash}`` loaded once at the start of the build.
         stored_meta: ``{card_id: (mana_value, color_w, …, color_g)}`` from ``card_vec``, loaded
             once at the start of the build.
         stats: Mutated in place with this chunk's processed / new / changed / skipped /
-            refreshed counts.
+            excluded / refreshed counts.
     """
     texts: list[str] = []
     pending: list[_PendingCard] = []
     refresh_params: list[tuple[object, ...]] = []
+    removal_params: list[tuple[str]] = []
     new_count = 0
     changed_count = 0
     skipped_count = 0
+    excluded_count = 0
 
-    for card_id, name, type_line, mana_cost, oracle_text, kw_raw, colors_raw, cmc in rows:
+    for row in rows:
+        card_id, name, type_line, mana_cost, oracle_text, kw_raw, colors_raw, cmc = row[:8]
+        faces_raw, legalities_raw = row[8], row[9]
+        if is_non_game_card(type_line, legalities_raw):
+            excluded_count += 1
+            if card_id in stored_hashes or card_id in stored_meta:
+                removal_params.append((card_id,))
+            continue
         keywords = _coerce_json_list(kw_raw)
         colors = _coerce_json_list(colors_raw)
-        text = compose_card_text(name, type_line, mana_cost, oracle_text, keywords)
+        rules_text = card_rules_text(oracle_text, faces_raw)
+        text = compose_card_text(name, type_line, mana_cost, rules_text, keywords)
         chash = content_hash(text)
         metadata = (int(cmc), *_color_flags(colors))
 
@@ -451,11 +623,13 @@ def _process_chunk(
     stats.embedded_new += new_count
     stats.embedded_changed += changed_count
     stats.skipped += skipped_count
+    stats.excluded += excluded_count
 
-    if not pending and not refresh_params:
+    if not pending and not refresh_params and not removal_params:
         return
 
     delete_params: list[tuple[str]] = [(p.card_id,) for p in pending if p.changed]
+    delete_params.extend(removal_params)
     insert_params: list[tuple[object, ...]] = []
     meta_params: list[tuple[str, str]] = []
     if pending:
@@ -481,6 +655,8 @@ def _process_chunk(
     try:
         if delete_params:
             conn.executemany(_VEC_DELETE_SQL, delete_params)
+        if removal_params:
+            conn.executemany(_META_DELETE_SQL, removal_params)
         if insert_params:
             conn.executemany(_VEC_INSERT_SQL, insert_params)
             conn.executemany(_META_UPSERT_SQL, meta_params)

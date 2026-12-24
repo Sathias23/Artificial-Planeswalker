@@ -1339,7 +1339,10 @@ def build_server(
         summaries (each with a ``distance`` relevance signal; a multi-faced card shows every face's
         mana cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for full
         detail. Prefer this over ``search_cards`` when the intent is conceptual ("aggressive red
-        one-drops", "graveyard recursion") rather than exact keyword/type filters. Stateless: pass
+        one-drops", "graveyard recursion") rather than exact keyword/type filters. Non-game cards
+        (tokens, emblems, memorabilia, Vanguard, planes, schemes, conspiracies, dungeons and the
+        like, legal in no format) are left out of the semantic index, so they are never results;
+        ``search_cards`` and ``lookup_card_by_name`` still find them. Stateless: pass
         ``format``/``games`` and every filter on each call (nothing is remembered between calls).
 
         Args:
@@ -1368,8 +1371,10 @@ def build_server(
             with ``owned_only`` the message says the filter was on),
             ``invalid`` (a query/filter value failed validation, with a message naming it),
             ``database_not_initialized`` (no card data yet — run the ``initialize_database``
-            tool), ``index_unavailable`` (the semantic index has not been built yet — run the
-            ``build_search_index`` tool), ``collection_not_imported`` (``include_owned`` or
+            tool), ``index_unavailable`` (the semantic index has not been built yet, its build
+            is still running or was cut off, or it was built by an older embedding model — run
+            the ``build_search_index`` tool),
+            ``collection_not_imported`` (``include_owned`` or
             ``owned_only`` was asked and no collection has been imported — run
             ``import_collection``; no cards), or ``error`` (the card database, the sqlite-vec
             extension or the embedding model could not be used — ``message`` names which; the
@@ -1430,8 +1435,11 @@ def build_server(
         summaries (each with a ``distance`` relevance signal; a multi-faced card shows every face's
         mana cost and rules text, joined with " // ") — use ``lookup_card_by_name`` for full
         detail. Prefer this over ``semantic_search_cards`` when you have a specific card in hand
-        rather than a natural-language description. Stateless: pass ``format``/``games`` and every
-        filter on each call (nothing is remembered between calls).
+        rather than a natural-language description. Non-game cards (tokens, emblems, memorabilia,
+        Vanguard, planes, schemes, conspiracies, dungeons and the like, legal in no format) are
+        left out of the semantic index: they are never alternatives, and a non-game seed answers
+        ``not_found`` with the seed echoed. Stateless: pass ``format``/``games`` and every filter
+        on each call (nothing is remembered between calls).
 
         Args:
             card_name: The seed card's name (exact or fuzzy) — provide this OR ``card_id``, not
@@ -1461,13 +1469,15 @@ def build_server(
             A result whose ``status`` is ``ok`` (``cards`` ranked nearest-first, each with a
             ``distance``, plus the resolved ``seed``), ``empty`` (seed found but no alternatives
             survived the filters; with ``owned_only`` the message says the filter was on),
-            ``not_found`` (no such card, or the card isn't in the semantic
-            index yet), ``ambiguous`` (the name matched multiple cards — see ``matches``, up to
-            10 in name order, the message saying "more than 10" when more matched; re-call with a
-            ``card_id``), ``invalid`` (a parameter failed validation),
+            ``not_found`` (no such card, or the card isn't in the semantic index: a non-game card,
+            or one added since the last build), ``ambiguous`` (the name matched multiple cards —
+            see ``matches``, up to 10 in name order, the message saying "more than 10" when more
+            matched; re-call with a ``card_id``), ``invalid`` (a parameter failed validation),
             ``database_not_initialized`` (no card data yet — run the ``initialize_database``
-            tool), ``index_unavailable`` (the semantic index has not been built yet — run the
-            ``build_search_index`` tool), ``collection_not_imported`` (``include_owned`` or
+            tool), ``index_unavailable`` (the semantic index has not been built yet, its build
+            is still running or was cut off, or it was built by an older embedding model — run
+            the ``build_search_index`` tool),
+            ``collection_not_imported`` (``include_owned`` or
             ``owned_only`` was asked and no collection has been imported — run
             ``import_collection``; no cards and no seed), or ``error`` (the card database or the
             sqlite-vec extension could not be used — ``message`` names which; the other card and
@@ -1538,23 +1548,30 @@ def build_server(
         """Build the semantic search index (one-time step that enables semantic_search_cards).
 
         Run this after ``initialize_database`` to enable ``semantic_search_cards`` and
-        ``find_similar_cards``: it downloads a small embedding model (~80 MB) on first run and
-        indexes every card (~5 minutes). Until it has run, those two tools return
-        ``index_unavailable``. Idempotent and incremental — re-running only re-embeds cards whose
+        ``find_similar_cards``: it downloads an embedding model (~210 MB) on first run and
+        indexes every card (~30 minutes). Until that build has finished, those two tools return
+        ``index_unavailable``; a build that is cut off picks up where it stopped when run again.
+        Idempotent and incremental — re-running only re-embeds cards whose
         text changed (a card whose colours or mana value alone changed has its search filters
-        refreshed without re-embedding), so it is cheap to repeat. Each build also removes the
-        vectors of cards no longer in the database (after an ``initialize_database`` update has
-        dropped rows). If the card data hasn't been imported yet it returns
-        ``database_not_initialized`` (run ``initialize_database`` first).
+        refreshed without re-embedding), so it is cheap to repeat; after an upgrade that changes
+        the embedding model, a plain run re-embeds every card (the full ~30 minutes). Non-game
+        cards (tokens, emblems, memorabilia, Vanguard, planes, schemes and the like, legal in no
+        format) are left out of the index, and any it held are removed. Each build also removes
+        the vectors of cards no longer in the database (after an ``initialize_database`` update
+        has dropped rows). If the card data hasn't been imported yet it returns
+        ``database_not_initialized`` (run ``initialize_database`` first). One build runs at a
+        time per card database: if another is already running (another session, or the
+        command-line script), it returns ``build_in_progress`` and changes nothing.
 
         Args:
-            rebuild: Drop and fully rebuild the index from scratch (use after the embedding model
-                changes; normally leave ``False`` for a fast incremental update).
+            rebuild: Drop and fully rebuild the index from scratch (normally leave ``False``: an
+                embedding-model change is picked up by a plain run).
 
         Returns:
             A result whose ``status`` is ``ok`` (index built — see ``cards_indexed`` /
-            ``cards_skipped`` / ``cards_refreshed`` / ``cards_pruned``),
-            ``database_not_initialized`` (import the cards first), or ``error``.
+            ``cards_skipped`` / ``cards_refreshed`` / ``cards_excluded`` / ``cards_pruned``),
+            ``database_not_initialized`` (import the cards first), ``build_in_progress`` (another
+            build is running; wait for it), or ``error``.
         """
         # Off the loop: the whole build (connection, embedder resolution, embedding) runs in a
         # worker thread so other tool calls are answered while it works.

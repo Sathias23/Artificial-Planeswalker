@@ -10,13 +10,14 @@ testable :func:`~src.search.index_builder.build_card_embeddings` logic in ``src/
 work lives there; this file only parses args, bootstraps, and prints a summary.
 
 Run with:
-    # Incremental build (first run downloads the ~80 MB model once, then embeds all cards):
+    # Incremental build (first run downloads the ~210 MB model once, then embeds all cards; after
+    # an embedding-model change it re-embeds every card, no --rebuild needed):
     uv run python scripts/build_card_embeddings.py
 
     # Fast dev run over the first 200 cards:
     uv run python scripts/build_card_embeddings.py --limit 200
 
-    # NFR10 model/dimension change — drop+recreate card_vec, clear hashes, full re-embed:
+    # Start over — drop+recreate card_vec, clear hashes, full re-embed:
     uv run python scripts/build_card_embeddings.py --rebuild
 """
 
@@ -28,11 +29,8 @@ from pathlib import Path
 
 from src.search import (
     ConnectionFactory,
+    IndexBuildInProgressError,
     build_card_embeddings,
-    clear_card_embedding_meta,
-    create_card_embedding_meta_table,
-    create_card_vec_table,
-    drop_card_vec_table,
     get_embedder,
 )
 
@@ -82,7 +80,7 @@ Examples:
   # Fast dev run over the first 200 cards
   uv run python scripts/build_card_embeddings.py --limit 200
 
-  # Model/dimension-change rebuild (drops card_vec, clears hashes, full re-embed)
+  # Full rebuild from scratch (drops card_vec, clears hashes, full re-embed)
   uv run python scripts/build_card_embeddings.py --rebuild
         """,
     )
@@ -101,9 +99,9 @@ Examples:
     parser.add_argument(
         "--rebuild",
         action="store_true",
-        help="NFR10 migration: drop+recreate card_vec and clear content hashes, then full "
-        "re-embed. Required after a model or EMBEDDING_DIM change (the content hash alone "
-        "cannot detect those — it would silently skip every card).",
+        help="Drop+recreate card_vec and clear content hashes, then full re-embed. Not needed "
+        "after a model or EMBEDDING_DIM change: the content hash names the model, so a plain "
+        "build re-embeds every card and recreates an index of another dimension.",
     )
     args = parser.parse_args()
 
@@ -117,7 +115,7 @@ Examples:
 
         # Bootstrap guard: embeddings are built FROM the cards table, so importing the Scryfall
         # corpus is the true first step. Surface that explicitly instead of a deep
-        # "no such table: cards" — and before downloading the ~80 MB model for nothing.
+        # "no such table: cards" — and before downloading the ~210 MB model for nothing.
         if not _cards_table_populated(conn):
             logger.error(
                 "No card data found — the `cards` table is missing or empty. The embedding index "
@@ -127,22 +125,19 @@ Examples:
             )
             return 1
 
-        if args.rebuild:
-            logger.info("--rebuild: dropping card_vec, recreating, and clearing content hashes")
-            drop_card_vec_table(conn)
-            create_card_vec_table(conn)
-            create_card_embedding_meta_table(conn)  # ensure it exists before clearing
-            clear_card_embedding_meta(conn)
-
         # Composition root: the real process-lifetime embedder singleton (downloads the model
-        # once on first use into the persistent FASTEMBED_CACHE_DIR).
+        # once on first use into the persistent FASTEMBED_CACHE_DIR). Resolved before the build,
+        # so a failed download cannot follow a --rebuild's drop of a working index.
         embedder = get_embedder()
 
+        # --rebuild drops card_vec and clears the content hashes inside the build, under the
+        # database's build lock, so it cannot pull the index out from under another build.
         stats = build_card_embeddings(
             conn,
             embedder,
             batch_size=args.batch_size,
             limit=args.limit,
+            rebuild=args.rebuild,
         )
 
         print("\n" + "=" * 70)
@@ -154,6 +149,7 @@ Examples:
         print(f"Embedded (changed):   {stats.embedded_changed:,}")
         print(f"Skipped (unchanged):  {stats.skipped:,}")
         print(f"Refreshed (metadata): {stats.refreshed:,}")
+        print(f"Excluded (non-game):  {stats.excluded:,}")
         print(f"Pruned (orphans):     {stats.pruned:,}")
         print(f"Elapsed time:         {stats.elapsed_time():.1f} seconds")
         print(f"Throughput:           {stats.cards_per_second():.1f} cards/second")
@@ -161,6 +157,14 @@ Examples:
 
         logger.info("Embedding index build completed successfully")
         return 0
+
+    except IndexBuildInProgressError:
+        logger.error(
+            "Another semantic index build is already running on %s (an MCP session or another "
+            "run of this script); nothing was changed. Wait for it to finish.",
+            factory.db_path,
+        )
+        return 1
 
     except KeyboardInterrupt:
         logger.warning("Build interrupted by user")
