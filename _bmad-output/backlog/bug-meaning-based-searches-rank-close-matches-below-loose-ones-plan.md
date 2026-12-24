@@ -3,7 +3,7 @@ title: 'Meaning-based searches rank close matches first and leave out non-game c
 type: bugfix
 ticket: '15'
 created: '2026-12-23'
-status: review
+status: done
 baseline_revision: '9ff3718287774df53eabc31f5ce76d87f9479e16'
 route: full
 route_source: auto
