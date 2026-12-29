@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **See which packs are likeliest to give you new cards.** A new `report_set_coverage` tool compares
+  the collection stored by `import_collection` with every released set sold in booster packs that
+  belongs to a format, and ranks the sets by the share of their cards you own: least-owned first, or
+  `most_owned` first. Each set carries its cards, owned and missing counts, the percentage owned
+  and the same counts by rarity. `games` keeps it to one platform, such as `["arena"]`. It counts
+  different cards playable in the format, not copies, and leaves out basic lands. A card you own
+  counts in every set that holds it, whichever printing you have. The `magic-deckbuilding` skill
+  uses it when you ask which packs to buy.
+- **The card import keeps which cards each set's packs hold.** The database used to keep one
+  printing of each card, so it could not say which other sets a card is in. Two new tables,
+  `card_sets` and `set_cards`, are filled by `initialize_database` and
+  `scripts/import_scryfall_data.py`. **After upgrading, run `initialize_database` with
+  `update=true` once** to fill them; until then `report_set_coverage` answers `set_data_missing`
+  and says so. Decks, the collection and the other tools are unaffected.
+
 ## [0.10.1] - 2026-12-25
 
 ### Fixed

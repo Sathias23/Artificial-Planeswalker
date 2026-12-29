@@ -325,6 +325,9 @@ _KNOWN_FORMATS = frozenset(
     }
 )
 
+#: The same formats for other modules that must check a format name before using it.
+KNOWN_FORMATS = _KNOWN_FORMATS
+
 
 DeckViolationRule = Literal[
     "min_deck_size",

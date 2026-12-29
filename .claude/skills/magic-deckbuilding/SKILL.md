@@ -1,6 +1,6 @@
 ---
 name: magic-deckbuilding
-description: 'Expert Magic: The Gathering deckbuilding coach ("Planeswalker AI"). Analyzes a deck''s mana curve, synergies, and format legality, then proposes ranked card swaps — each with a concrete reason grounded in the analysis. Use when the user wants to build, improve, tune, optimize, fix, critique, or get feedback on an MTG/Magic deck, or asks what to cut or add. Pairs with the synergy-discovery, mana-curve-analysis, and format-legality skills for deeper single-topic dives.'
+description: 'Expert Magic: The Gathering deckbuilding coach ("Planeswalker AI"). Analyzes a deck''s mana curve, synergies, and format legality, then proposes ranked card swaps — each with a concrete reason grounded in the analysis. Use when the user wants to build, improve, tune, optimize, fix, critique, or get feedback on an MTG/Magic deck, or asks what to cut or add, or which booster packs or sets to buy for the cards they are missing. Pairs with the synergy-discovery, mana-curve-analysis, and format-legality skills for deeper single-topic dives.'
 ---
 
 # Planeswalker AI — Deckbuilding Orchestrator
@@ -138,6 +138,16 @@ through `search_cards` with `owned_only`, turning the description into `oracle_t
 `collection_not_imported`, offer to run
 `mcp__artificial-planeswalker__import_collection` on a CSV file the user names.
 
+**Which packs to buy.** When the user asks which packs or sets would give them the most new cards,
+or which sets they have the most of, call `mcp__artificial-planeswalker__report_set_coverage` with
+the `format` they play (ask if you don't know it) and `games: ["arena"]` for an MTG Arena player.
+Show the ranked sets as a table (set, owned / cards, percent), least-owned first, and lead with the
+top two or three. Packs are mostly commons, so if they are after rares or mythics, compare those
+lines of `by_rarity` instead. Say two things plainly: a card counts as owned in every set that
+holds it, so this is not a count of packs opened; and the tool does not know rotation dates, so
+when an old set (`released_at`) tops a rotating format such as Standard, tell the user to check
+when it rotates before buying.
+
 ### Step 3 — Suggest (ranked swaps, each with a reason)
 
 Produce **ranked** suggestions, best first. Each is a **cut → add pair** (or a pure add/cut when
@@ -224,6 +234,7 @@ Each returns a `status` plus a payload — branch on `status`, never assume `ok`
 | `search_cards` | `colors?`, `color_mode?` (`any`/`all`/`exact`/`at_most`), `types?`, `keywords?`, `oracle_text?`, `mana_value_min/max?`, `rarity?`, `format?`, `games?`, `page`, `page_size` (**silently capped at 50, not rejected**), `include_owned?` (each card's `owned_count` from the imported collection, 0 if unowned, plus `collection_imported_at` on the answer), `owned_only?` (only cards the collection holds, each counted; `total_count`/`total_pages` count owned cards only) | `ok` (`cards[]` + pagination) · `empty` · `invalid` · `database_not_initialized` · `collection_not_imported` (`include_owned`/`owned_only` with nothing imported — run `import_collection`; no cards) · `error` |
 | `lookup_card_by_name` | `card_name`, `format?`, `games?`, `include_owned?` (the found card's owned count from the imported collection: `owned_count`, 0 if unowned, plus `collection_imported_at`; `ambiguous` candidates carry none) | **`found`** (`card`) · `ambiguous` (`matches`) · `not_found` · `database_not_initialized` · `collection_not_imported` (`include_owned` with nothing imported — run `import_collection`; no card) · `error` — success is **`found`**, not `ok` |
 | `import_collection` | `path` (the full path to a comma-separated CSV file on this machine whose header names a `Count` and a `Name` column, any order/case; other columns ignored; UTF-8, ≤10 MB) | `ok` (`rows_read`, `cards_stored`, `copies_stored`, `rows_skipped`, `imported_at`; **replaces** the whole stored collection) · `nothing_stored` (no rows, or every row skipped — old collection kept) · `rejected` (`rejected_check`: `missing`/`too_large`/`unreadable`/`not_utf8`/`bad_header`) · `database_not_initialized` · `error` — skipped rows listed (first 50) with `row`, `name`, `reason` (`blank_name`/`unknown_card`/`several_cards`/`bad_count` — a count not a whole number ≥ 1, or too large to store) |
+| `report_set_coverage` | `format` (**required**, e.g. `standard`), `games?` (count only cards on these platforms; `["arena"]` for an Arena player), `order?` (`least_owned` default / `most_owned`), `limit` (default 30, **max 100**) | `ok` (`sets[]` ranked, each with `cards`, `owned`, `missing`, `percent_owned`, `by_rarity[]`, `released_at`; `total_sets`, `collection_imported_at`) · `empty` (no such set in the format) · `invalid` · `database_not_initialized` · `collection_not_imported` (run `import_collection`) · `set_data_missing` (run `initialize_database` with `update=true`) · `error` |
 | `add_card_to_deck` | `deck_id`, `card_id?` \| `name?`, `quantity=1`, `sideboard=False` | `ok` · `exists` · `deck_not_found` · `card_not_found` · `ambiguous` · `invalid` · `error` |
 | `set_card_quantity` | `deck_id`, `quantity` (**required**; 0–250; **absolute**, `0` removes), `card_id?` \| `name?`, `sideboard=False` | `ok` (`quantity` stored) · `unchanged` · `deck_not_found` · `card_not_found` (also: card not in that board — it never adds) · `ambiguous` · `invalid` · `error` |
 | `remove_card_from_deck` | `deck_id`, `card_id?` \| `name?`, `sideboard=False` | `ok` · `not_in_deck` · `deck_not_found` · `card_not_found` · `ambiguous` · `invalid` · `error` |

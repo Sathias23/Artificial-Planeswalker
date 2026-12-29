@@ -91,7 +91,8 @@ def _import_notes(stats: ImportStatistics) -> str:
     Returns:
         An empty string when the run was clean; otherwise sentences (leading space
         included) naming the reject count, up to five sample card names, rows removed
-        by the reconcile, and warnings when the reconcile failed or skipped identities.
+        by the reconcile, and warnings when the reconcile failed or skipped identities or the
+        booster sets could not be stored.
     """
     notes = ""
     if stats.total_errors > 0:
@@ -104,6 +105,11 @@ def _import_notes(stats: ImportStatistics) -> str:
         notes += (
             " Warning: the reconcile stage failed - stale duplicates may remain; "
             "run this again with `update=true` to retry."
+        )
+    if stats.set_data_failed:
+        notes += (
+            " Warning: which cards each set holds could not be stored, so `report_set_coverage` "
+            "may be missing or out of date; run this again with `update=true` to retry."
         )
     if stats.reconcile.rows_deleted > 0:
         notes += (

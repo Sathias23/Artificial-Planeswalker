@@ -54,6 +54,8 @@ class ImportStatistics:
         self.total_errors = 0
         self.rejects: list[TransformReject] = []
         self.reconcile = ReconcileStatistics()
+        #: Whether storing the booster sets failed; the card import itself still succeeded.
+        self.set_data_failed = False
         self.start_time = time.time()
 
     def elapsed_time(self) -> float:

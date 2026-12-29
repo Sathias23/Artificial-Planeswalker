@@ -59,6 +59,14 @@ COLLECTION_NOT_IMPORTED_MESSAGE = (
     "retry this."
 )
 
+#: Surfaced by ``report_set_coverage`` when the card data was imported before the import kept which
+#: cards each set's packs hold. Names the ``initialize_database`` refresh that fills it.
+SET_DATA_MISSING_MESSAGE = (
+    "The card data on this machine doesn't say which cards each set holds yet. Ask me to run the "
+    "`initialize_database` tool with `update=true` — it downloads the latest card data (a few "
+    "minutes; your decks and collection are kept). Then retry this."
+)
+
 #: Above this many candidates, an ``ambiguous`` lookup asks the caller to refine rather than choose.
 REFINE_THRESHOLD = 5
 

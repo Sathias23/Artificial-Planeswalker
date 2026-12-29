@@ -2,7 +2,7 @@
 
 "Never raise" is every tool's contract, and until the edge guard (``src/mcp_server/tools/
 failures.py``) the readiness probe, the sqlite-vec connection and the embedder load all ran outside
-each tool's own ``try``. This file drives **all 29 tools** through an in-process MCP client under
+each tool's own ``try``. This file drives **all 30 tools** through an in-process MCP client under
 four injected failures and asserts that none answers ``isError`` and that each status is one its
 result model declares (read from the tool's own advertised ``outputSchema``, so a status the model
 does not declare cannot pass):
@@ -81,7 +81,7 @@ _ABSENT_DECK = "deck-that-does-not-exist"
 
 
 def _tool_calls(deck_id: str, collection_csv: Path) -> dict[str, dict[str, Any]]:
-    """Valid arguments for all 29 tools, in a call order that keeps every one meaningful.
+    """Valid arguments for all 30 tools, in a call order that keeps every one meaningful.
 
     The destructive pair is defanged: ``delete_deck`` and ``view_deck`` target an absent deck (no
     deletion, no file, no browser), ``initialize_database`` runs with ``update`` off and
@@ -91,6 +91,7 @@ def _tool_calls(deck_id: str, collection_csv: Path) -> dict[str, dict[str, Any]]
     return {
         "lookup_card_by_name": {"card_name": "Inferno Dragon"},
         "import_collection": {"path": str(collection_csv)},
+        "report_set_coverage": {"format": "standard"},
         "search_cards": {"colors": ["R"]},
         "list_decks": {},
         "create_deck": {"name": "Probe"},
@@ -186,17 +187,17 @@ def _text_of(structured: dict[str, Any] | None) -> str:
 
 
 async def _call_every_tool(server: Any, deck_id: str, offline: OfflineStubs) -> dict[str, Answer]:
-    """Call all 29 tools in one MCP session and return each answer, keyed by tool name.
+    """Call all 30 tools in one MCP session and return each answer, keyed by tool name.
 
     Also pins the coverage itself: the tools called must be exactly the tools the server lists, so
-    a 30th tool cannot be added without joining every scenario here.
+    a 31st tool cannot be added without joining every scenario here.
     """
     calls = _tool_calls(deck_id, offline.collection_csv)
     answers: dict[str, Answer] = {}
     async with create_connected_server_and_client_session(server) as client:
         listed = {tool.name: tool for tool in (await client.list_tools()).tools}
         assert set(listed) == set(calls), "every listed tool is driven, and nothing else"
-        assert len(listed) == 29
+        assert len(listed) == 30
         for name, args in calls.items():
             result = await client.call_tool(name, args)
             schema = listed[name].outputSchema or {}
@@ -261,7 +262,7 @@ async def _seed_vec_deck(seeded_vec_db: SeededVecDB) -> str:
         return deck.id
 
 
-# --- the four injected failures × all 29 tools ---------------------------------------------------
+# --- the four injected failures × all 30 tools ---------------------------------------------------
 
 
 @pytest.fixture

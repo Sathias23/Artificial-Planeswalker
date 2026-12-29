@@ -128,6 +128,18 @@ async def test_import_collection_round_trip(
     assert looked_up.structuredContent["owned_count"] == 2
 
 
+async def test_report_set_coverage_round_trip(
+    seeded_card_db: async_sessionmaker[AsyncSession],
+):
+    """The tool crosses the wire; ``test_set_coverage_tool.py`` covers its answers."""
+    server = build_server(session_factory=seeded_card_db)
+    async with create_connected_server_and_client_session(server) as client:
+        result = await client.call_tool("report_set_coverage", {"format": "standard"})
+
+    assert result.isError is False and result.structuredContent is not None
+    assert result.structuredContent["status"] == "collection_not_imported"
+
+
 async def test_search_cards_by_color(seeded_card_db: async_sessionmaker[AsyncSession]):
     """search_cards by color returns lightweight CardSummary rows via the harness."""
     server = build_server(session_factory=seeded_card_db)
@@ -2200,6 +2212,7 @@ ROUND_TRIPPED = frozenset(
     {
         "lookup_card_by_name",
         "import_collection",
+        "report_set_coverage",
         "search_cards",
         "list_decks",
         "create_deck",
