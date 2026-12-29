@@ -55,5 +55,6 @@ Verify: a made-up bulk file and collection run through the real import and tools
 ## Notes
 
 - Decision: 2026-12-29, "fewest bought" is measured as cards not owned in any printing, not as printings held from the set: the goal is new cards, and a reprint of an owned card is not new.
-- Measured 2026-12-29 on Scryfall's `default_cards`: no set released since March 2026 carries a `booster: true` card, which is why requirement 4 exists. On the sets that are flagged, the fallback is within 27 cards for every Standard set.
+- Measured 2026-12-29 on Scryfall's `default_cards`: no set released since March 2026 carries a `booster: true` card, which is why requirement 4 exists. On the Standard sets that are flagged, the fallback misses nothing and adds at most 15 cards, except Foundations (misses 91 of 271, adds 27).
+- Decision: 2026-12-29, Alchemy sets stay in the ranking and carry their `set_type`: their uncommons and rares are new cards to the operator, but the packs' commons come from the set they follow.
 - Risk medium: it adds two tables and a write to the card import.

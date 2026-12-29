@@ -323,13 +323,13 @@ async def test_the_card_sets_migration_adds_the_set_tables_and_a_rerun_keeps_the
         assert migrated[table] == current[table], "the migration creates the model's own table"
     assert _snapshot(path) == before, "the existing tables and rows are untouched"
 
-    row = ("aaa", "Set A", "2025-01-10")
+    row = ("aaa", "Set A", "expansion", "2025-01-10")
     with closing(sqlite3.connect(path)) as conn:
-        conn.execute("INSERT INTO card_sets (code, name, released_at) VALUES (?, ?, ?)", row)
+        conn.execute("INSERT INTO card_sets VALUES (?, ?, ?, ?)", row)
         conn.commit()
 
     await card_sets_migration.migrate()
 
     assert _table_sql(path) == migrated
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("SELECT code, name, released_at FROM card_sets").fetchall() == [row]
+        assert conn.execute("SELECT * FROM card_sets").fetchall() == [row]

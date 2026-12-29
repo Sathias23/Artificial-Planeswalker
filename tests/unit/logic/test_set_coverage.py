@@ -11,6 +11,7 @@ def _tally(code: str, rarity: str = "common", cards: int = 100, **extra: object)
     values: dict[str, object] = {
         "set_code": code,
         "set_name": f"Set {code}",
+        "set_type": "expansion",
         "released_at": "2025-01-10",
         "rarity": rarity,
         "cards": cards,
@@ -109,6 +110,32 @@ def test_a_paper_set_with_a_few_platform_printings_is_left_out() -> None:
     split = _tally("half", cards=300, on_platform=150, in_format=150, playable=150)
 
     assert _codes(stray, split) == ["half"]
+
+
+@pytest.mark.parametrize(
+    ("tally", "listed"),
+    [
+        ({"in_format": 90, "playable": 90}, True),
+        ({"in_format": 89, "playable": 89}, False),
+        ({"on_platform": 50, "in_format": 50, "playable": 50}, True),
+        ({"on_platform": 49, "in_format": 49, "playable": 49}, False),
+    ],
+)
+def test_a_set_qualifies_at_nine_tenths_in_the_format_and_half_on_the_platform(
+    tally: dict[str, int], listed: bool
+) -> None:
+    assert _codes(_tally("aaa", cards=100, **tally)) == (["aaa"] if listed else [])
+
+
+@pytest.mark.parametrize(("commons", "listed"), [(10, False), (9, True)])
+def test_a_rarity_decides_the_format_from_a_tenth_of_the_set(commons: int, listed: bool) -> None:
+    """The commons are out of the format; under a tenth of the set, the rares decide instead."""
+    tallies = [
+        _tally("aaa", "common", commons, in_format=0, playable=0),
+        _tally("aaa", "rare", 100 - commons),
+    ]
+
+    assert _codes(*tallies) == (["aaa"] if listed else [])
 
 
 def test_a_set_wholly_off_the_platform_is_left_out() -> None:

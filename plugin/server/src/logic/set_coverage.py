@@ -47,6 +47,7 @@ class SetCoverage:
 
     set_code: str
     set_name: str
+    set_type: str
     released_at: str
     cards: int
     owned: int
@@ -82,6 +83,7 @@ def _cover(tallies: Sequence[SetRarityTally]) -> SetCoverage | None:
     return SetCoverage(
         set_code=judged.set_code,
         set_name=judged.set_name,
+        set_type=judged.set_type,
         released_at=judged.released_at,
         cards=sum(rarity.cards for rarity in by_rarity),
         owned=sum(rarity.owned for rarity in by_rarity),
@@ -96,8 +98,7 @@ def rank_set_coverage(
 
     Args:
         tallies: One row per set and rarity, in any order.
-        order: ``least_owned`` puts the smallest owned share first (the packs likeliest to hold a
-            new card); ``most_owned`` the largest.
+        order: ``least_owned`` puts the smallest owned share first; ``most_owned`` the largest.
 
     Returns:
         The qualifying sets. Sets with equal shares go newest first in either order.

@@ -30,11 +30,15 @@ class SetPoolCard(BaseModel):
 
 
 class SetPool(BaseModel):
-    """One set sold in packs, with every card its packs hold.
+    """One set sold in packs, with every card of the set its packs hold.
+
+    Cards its packs can hold from another set (a bonus sheet, an Alchemy pack's commons) are not in
+    it.
 
     Attributes:
         code: Scryfall's set code (``hob``).
         name: The set's name.
+        set_type: Scryfall's set type (``expansion``, ``alchemy``).
         released_at: Its release date, ISO (``2026-08-14``).
         cards: The cards found in its packs, one entry per card.
     """
@@ -43,6 +47,7 @@ class SetPool(BaseModel):
 
     code: str
     name: str
+    set_type: str
     released_at: str
     cards: tuple[SetPoolCard, ...]
 
@@ -53,6 +58,7 @@ class SetRarityTally(BaseModel):
     Attributes:
         set_code: Scryfall's set code.
         set_name: The set's name.
+        set_type: Scryfall's set type.
         released_at: Its release date, ISO.
         rarity: The rarity counted.
         cards: Cards of this rarity in the set's packs.
@@ -66,6 +72,7 @@ class SetRarityTally(BaseModel):
 
     set_code: str
     set_name: str
+    set_type: str
     released_at: str
     rarity: str
     cards: int

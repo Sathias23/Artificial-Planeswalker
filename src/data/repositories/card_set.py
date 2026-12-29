@@ -7,7 +7,8 @@ last imported before the tables existed has neither; :meth:`CardSetRepository.ha
 
 from collections.abc import Sequence
 from datetime import date
-from typing import Any, Final
+from itertools import batched
+from typing import Final
 
 from sqlalchemy import ColumnElement, String, case, cast, delete, func, insert, or_, select, text
 from sqlalchemy.exc import DatabaseError, IntegrityError
@@ -23,6 +24,10 @@ _SETS_TABLE_EXISTS = text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND 
 
 #: Rows per insert, so a full replace (about 50,000 rows) yields the event loop as it goes.
 _INSERT_CHUNK_SIZE: Final = 5_000
+
+#: A card's standing in a format, as a number: 0 is not in it, and :data:`_BANNED` outranks the
+#: rest, so the highest of a card's rows is the one that must hold.
+_LEGAL, _RESTRICTED, _BANNED = 1, 2, 3
 
 
 def _count_if(condition: ColumnElement[bool]) -> ColumnElement[int]:
@@ -47,10 +52,15 @@ class CardSetRepository(BaseRepository):
             DatabaseError: Re-raised after rollback on any other database failure.
         """
         sets = [
-            {"code": pool.code, "name": pool.name, "released_at": pool.released_at}
+            {
+                "code": pool.code,
+                "name": pool.name,
+                "set_type": pool.set_type,
+                "released_at": pool.released_at,
+            }
             for pool in pools
         ]
-        cards: list[dict[str, Any]] = [
+        cards = (
             {
                 "set_code": pool.code,
                 "oracle_id": card.oracle_id,
@@ -59,7 +69,7 @@ class CardSetRepository(BaseRepository):
             }
             for pool in pools
             for card in pool.cards
-        ]
+        )
         try:
             connection = await self.session.connection()
             await connection.run_sync(
@@ -71,10 +81,8 @@ class CardSetRepository(BaseRepository):
             await self.session.execute(delete(CardSetModel))
             if sets:
                 await self.session.execute(insert(CardSetModel), sets)
-            for start in range(0, len(cards), _INSERT_CHUNK_SIZE):
-                await self.session.execute(
-                    insert(SetCardModel), cards[start : start + _INSERT_CHUNK_SIZE]
-                )
+            for chunk in batched(cards, _INSERT_CHUNK_SIZE):
+                await self.session.execute(insert(SetCardModel), list(chunk))
             await self.session.commit()
         except (IntegrityError, DatabaseError):
             await self.session.rollback()
@@ -106,11 +114,13 @@ class CardSetRepository(BaseRepository):
             One row per set and rarity, in no particular order.
         """
         # One row per card even if a skipped reconcile left two printings of it in ``cards``.
+        standing = case(
+            {"legal": _LEGAL, "restricted": _RESTRICTED, "banned": _BANNED},
+            value=func.json_extract(CardModel.legalities, f"$.{format}"),
+            else_=0,
+        )
         legality = (
-            select(
-                CardModel.oracle_id,
-                func.max(func.json_extract(CardModel.legalities, f"$.{format}")).label("legality"),
-            )
+            select(CardModel.oracle_id, func.max(standing).label("standing"))
             .group_by(CardModel.oracle_id)
             .subquery()
         )
@@ -119,12 +129,13 @@ class CardSetRepository(BaseRepository):
             if games
             else SetCardModel.oracle_id.is_not(None)
         )
-        in_format = on_platform & legality.c.legality.in_(("legal", "restricted", "banned"))
-        playable = on_platform & legality.c.legality.in_(("legal", "restricted"))
+        in_format = on_platform & (legality.c.standing > 0)
+        playable = in_format & (legality.c.standing < _BANNED)
         rows = await self.session.execute(
             select(
                 CardSetModel.code.label("set_code"),
                 CardSetModel.name.label("set_name"),
+                CardSetModel.set_type,
                 CardSetModel.released_at,
                 SetCardModel.rarity,
                 func.count().label("cards"),

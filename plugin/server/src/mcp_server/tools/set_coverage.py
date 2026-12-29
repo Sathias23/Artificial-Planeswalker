@@ -9,7 +9,8 @@ This module validates the inputs, answers the not-ready cases and shapes the rep
 **Owned means owned in any printing.** The collection records cards, not printings, so a card
 counts as owned in every set whose packs hold it. That is the question asked (a reprint the
 operator already has is not a new card), but it means the report cannot say how many packs of a
-set were opened; the message says so.
+set were opened; the message says so. Nor does it work out the odds of a new card in a pack, which
+depend on the rarities in it: ``by_rarity`` is there for that.
 """
 
 from collections.abc import Sequence
@@ -55,6 +56,8 @@ class SetCoverageSummary(BaseModel):
     Attributes:
         set_code: Scryfall's set code.
         set_name: The set's name.
+        set_type: Scryfall's set type. ``alchemy`` marks an Arena Alchemy set, whose packs take
+            their commons from the set it follows; only the Alchemy cards are counted.
         released_at: Its release date, ISO.
         cards: Cards in the set's packs, basic lands left out.
         owned: How many the collection holds at least one copy of, in any printing.
@@ -65,6 +68,7 @@ class SetCoverageSummary(BaseModel):
 
     set_code: str
     set_name: str
+    set_type: str
     released_at: str
     cards: int
     owned: int
@@ -127,6 +131,7 @@ def _summary(coverage: SetCoverage) -> SetCoverageSummary:
     return SetCoverageSummary(
         set_code=coverage.set_code,
         set_name=coverage.set_name,
+        set_type=coverage.set_type,
         released_at=coverage.released_at,
         cards=coverage.cards,
         owned=coverage.owned,
@@ -210,13 +215,14 @@ async def report_set_coverage(
 
     first = ranked[0]
     shown = min(limit, len(ranked))
-    listed = "" if shown == len(ranked) else f" Showing {shown}; raise `limit` for more."
+    more = "raise `limit`" if limit < MAX_SETS else "pass the other `order` or narrow `games`"
+    listed = "" if shown == len(ranked) else f" Showing {shown}; {more} for more."
     message = (
         f"{len(ranked)} set(s) in {where}, {order.replace('_', ' ')} first: you own "
         f"{first.owned} of {first.cards} cards in {first.set_name} "
         f"({100 * first.owned_share:.1f}%).{listed} A card counts as owned in every set that "
-        "holds it, whichever printing you have, so this shows how likely a pack is to hold a new "
-        "card, not how many packs you have opened. From the collection imported at "
+        "holds it, whichever printing you have, so this shows how much of each set you own, not "
+        "how many packs you have opened. From the collection imported at "
         f"{state.imported_at.isoformat()}."
     )
     return answer("ok", message, ranked, state.imported_at)

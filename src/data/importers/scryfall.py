@@ -399,7 +399,7 @@ async def store_set_pools(session: AsyncSession, collector: SetPoolCollector) ->
     Returns:
         ``False`` when the write failed.
     """
-    pools = collector.pools()
+    pools = await asyncio.to_thread(collector.pools)
     if not pools:
         logger.info("The bulk file names no booster set; stored set data left as it was")
         return True

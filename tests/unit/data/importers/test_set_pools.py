@@ -76,6 +76,33 @@ def test_basic_lands_are_never_counted(type_line: str) -> None:
     assert _ids(pools["aaa"]) == {"spell"}
 
 
+@pytest.mark.parametrize("booster", [True, False])
+def test_a_meld_result_is_not_a_card_in_the_packs(booster: bool) -> None:
+    """The joined back of two cards has a printing of its own, which Scryfall may flag."""
+    parts = [
+        {"component": "meld_part", "name": "Front A"},
+        {"component": "meld_part", "name": "Front B"},
+        {"component": "meld_result", "name": "Joined Back"},
+    ]
+    pools = _pools(
+        *(
+            _printing(name, name=name, layout="meld", all_parts=parts, booster=booster)
+            for name in ("Front A", "Front B", "Joined Back")
+        )
+    )
+
+    assert _ids(pools["aaa"]) == {"Front A", "Front B"}
+
+
+@pytest.mark.parametrize(
+    "set_type", ["core", "expansion", "masters", "draft_innovation", "alchemy"]
+)
+def test_every_set_type_sold_in_packs_is_kept_with_its_type(set_type: str) -> None:
+    pools = _pools(_printing("card", rarity="uncommon", set_type=set_type))
+
+    assert pools["aaa"].set_type == set_type
+
+
 @pytest.mark.parametrize("set_type", ["commander", "masterpiece", "promo", "token", "eternal"])
 def test_set_types_not_sold_in_packs_are_left_out(set_type: str) -> None:
     assert _pools(_printing("card", set_type=set_type)) == {}

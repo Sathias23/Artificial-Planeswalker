@@ -138,6 +138,7 @@ async def test_the_report_ranks_the_formats_sets_least_owned_first(
     assert answer["sets"][0] == {
         "set_code": "new",
         "set_name": "Newest Set",
+        "set_type": "expansion",
         "released_at": "2026-08-14",
         "cards": 4,
         "owned": 1,
@@ -160,6 +161,19 @@ async def test_most_owned_first_and_the_limit(imported_db: SessionFactory, tmp_p
     assert _shares(answer) == [("mid", 2, 3)]
     assert answer["total_sets"] == 2
     assert "Showing 1; raise `limit`" in answer["message"]
+
+
+async def test_at_the_largest_limit_the_message_does_not_say_to_raise_it(
+    imported_db: SessionFactory, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    await _own(imported_db, tmp_path, "Shared Elf")
+    monkeypatch.setattr("src.mcp_server.tools.set_coverage.MAX_SETS", 1)
+
+    answer = await _call(imported_db, format="standard", limit=1)
+
+    assert answer["total_sets"] == 2
+    assert "raise `limit`" not in answer["message"]
+    assert "Showing 1; pass the other `order` or narrow `games`" in answer["message"]
 
 
 async def test_games_counts_only_cards_on_those_platforms(
@@ -299,6 +313,67 @@ async def test_initialize_database_passes_the_failure_on() -> None:
 
     assert result.status == "ok"
     assert "`report_set_coverage`" in result.message and "update=true" in result.message
+
+
+async def test_a_restricted_card_counts_and_a_banned_common_does_not(
+    empty_card_db: SessionFactory, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both belong to the format, so neither keeps the set out of it."""
+    bulk = [
+        _printing("Plain", "mid", legalities={"vintage": "legal"}),
+        _printing("One Copy", "mid", legalities={"vintage": "restricted"}),
+        _printing("Gone", "mid", legalities={"vintage": "banned"}),
+    ]
+    async with empty_card_db() as session:
+        await import_through_orchestrator(session, monkeypatch, bulk, temp_dir=tmp_path)
+    await _own(empty_card_db, tmp_path, "One Copy", "Gone")
+
+    assert _shares(await _call(empty_card_db, format="vintage")) == [("mid", 1, 2)]
+
+
+async def test_sets_larger_than_one_insert_are_stored_whole(
+    empty_card_db: SessionFactory, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("src.data.repositories.card_set._INSERT_CHUNK_SIZE", 2)
+    async with empty_card_db() as session:
+        await import_through_orchestrator(session, monkeypatch, _bulk(), temp_dir=tmp_path)
+    await _own(empty_card_db, tmp_path, "Shared Elf")
+
+    answer = await _call(empty_card_db, format="modern")
+
+    assert _shares(answer) == [("old", 1, 5), ("new", 1, 4), ("mid", 1, 3)]
+
+
+async def test_a_file_that_names_no_booster_set_leaves_the_stored_sets_alone(
+    imported_db: SessionFactory, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async with imported_db() as session:
+        stats = await import_through_orchestrator(
+            session,
+            monkeypatch,
+            [_printing("Promo", "mid", set_type="promo")],
+            temp_dir=tmp_path,
+        )
+        assert stats.set_data_failed is False
+        assert await _stored_sets(session) == ["fut", "mid", "new", "old"]
+
+
+async def test_a_stale_rows_ban_is_not_hidden_by_the_other_row(
+    imported_db: SessionFactory, tmp_path: Path
+) -> None:
+    """Of a card's two rows the stricter one holds: `banned` sorts before `legal` as text."""
+    await _own(imported_db, tmp_path, "Shared Elf")
+    async with imported_db() as session:
+        await session.execute(
+            text("CREATE TEMP TABLE dup AS SELECT * FROM cards WHERE name = 'Mid Banned'")
+        )
+        await session.execute(
+            text("UPDATE dup SET id = 'stale-' || id, legalities = '{\"standard\": \"legal\"}'")
+        )
+        await session.execute(text("INSERT INTO cards SELECT * FROM dup"))
+        await session.commit()
+
+    assert ("mid", 1, 3) in _shares(await _call(imported_db, format="standard"))
 
 
 async def test_two_rows_of_one_card_count_once(imported_db: SessionFactory, tmp_path: Path) -> None:

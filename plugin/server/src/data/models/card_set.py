@@ -24,6 +24,8 @@ class CardSetModel(Base):
 
     code: Mapped[str] = mapped_column(String, primary_key=True, init=True)
     name: Mapped[str] = mapped_column(String, nullable=False, init=True)
+    # Scryfall's ``set_type``: ``expansion``, ``core``, ``alchemy`` and so on.
+    set_type: Mapped[str] = mapped_column(String, nullable=False, init=True)
     # ISO date (``2026-08-14``), kept as text: ISO dates compare correctly as strings.
     released_at: Mapped[str] = mapped_column(String, nullable=False, init=True)
 

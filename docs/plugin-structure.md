@@ -18,7 +18,7 @@
 
 | Piece | Source | Role in the plugin |
 |-------|--------|--------------------|
-| MCP server | `src/` + `pyproject.toml` + `uv.lock` | Exposes the 29 tools (`lookup_card_by_name`, `clone_deck`, `analyze_mana_curve`, …) |
+| MCP server | `src/` + `pyproject.toml` + `uv.lock` | Exposes the 30 tools (`lookup_card_by_name`, `clone_deck`, `analyze_mana_curve`, …) |
 | Companion SPA bundle | `src/companion/app/static/` | The browser UI, shipped pre-built — the plugin install arrives complete, not UI-less |
 | `magic-deckbuilding` skill | `.claude/skills/magic-deckbuilding/SKILL.md` | Orchestrator: full "improve my deck" loop |
 | `mana-curve-analysis` skill | `.claude/skills/mana-curve-analysis/SKILL.md` | Deep dive: curve / land count |
@@ -231,7 +231,7 @@ skills, or the pyproject metadata change. CI rebuilds it and fails on drift.
 /plugin install artificial-planeswalker@artificial-planeswalker
 ```
 
-After install, the user gets all 21 MCP tools **and** the five skills
+After install, the user gets all 30 MCP tools **and** the five skills
 (`magic-deckbuilding` and friends) auto-loaded — the coaching layer a bare MCP server
 config can't provide.
 

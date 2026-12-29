@@ -7,9 +7,14 @@ here. :class:`SetPoolCollector` sees every printing the first pass streams and a
 **Which cards count as in the packs.** Scryfall marks a printing found in boosters with
 ``booster: true``, and a set with any such printing uses exactly those. But Scryfall has not set
 the flag on sets released since early 2026 (every card of *The Hobbit* carries ``false``), nor on
-Arena-only sets, so a set with no flagged printing counts every printing except those sold only
-some other way (:data:`_NOT_IN_PACKS`). Measured on 2026-12-29 over the sets that do carry the
-flag, that fallback is within 27 cards of the flagged count for every Standard set.
+some Arena-only sets, so a set with no flagged printing counts every printing except those sold
+only some other way (:data:`_NOT_IN_PACKS`). Measured on 2026-12-29 over the Standard sets that do
+carry the flag, that fallback misses nothing and adds at most 15 cards, but for *Foundations*,
+where it misses 91 of 271 and adds 27: that set's packs and its starter collection share cards.
+
+A meld result (*Brisela, Voice of Nightmares*) is the back of two cards rather than a card in a
+pack, so it is never counted, flagged or not. Neither are the bonus-sheet cards Scryfall files
+under a set of their own (*Special Guests*), though packs can hold one.
 
 **Which sets count.** Only the set types sold in packs (:data:`_PACK_SET_TYPES`), less the bonus
 sheets Scryfall files under those types (:data:`_BONUS_SHEETS`) and any set whose pool has nothing
@@ -39,6 +44,14 @@ _NOT_IN_PACKS: Final = frozenset(
 )
 
 
+def _is_meld_result(card_json: Mapping[str, Any]) -> bool:
+    """Whether the printing is the joined back of a meld pair, listed in its own related cards."""
+    return card_json.get("layout") == "meld" and any(
+        part.get("component") == "meld_result" and part.get("name") == card_json.get("name")
+        for part in card_json.get("all_parts") or ()
+    )
+
+
 @dataclass
 class _PoolCard:
     """One card in a pool being collected."""
@@ -52,6 +65,7 @@ class _SetDraft:
     """One set being collected: its flagged printings, and the fallback for an unflagged set."""
 
     name: str
+    set_type: str
     released_at: str
     flagged: dict[str, _PoolCard] = field(default_factory=dict)
     fallback: dict[str, _PoolCard] = field(default_factory=dict)
@@ -83,11 +97,13 @@ class SetPoolCollector:
             card_json: A raw Scryfall card object from the bulk file.
         """
         code = str(card_json.get("set") or "")
+        set_type = card_json.get("set_type")
         if (
             not code
             or code in _BONUS_SHEETS
-            or card_json.get("set_type") not in _PACK_SET_TYPES
+            or set_type not in _PACK_SET_TYPES
             or str(card_json.get("type_line") or "").startswith("Basic ")
+            or _is_meld_result(card_json)
         ):
             return
         oracle_id = resolve_oracle_id(dict(card_json))
@@ -97,7 +113,9 @@ class SetPoolCollector:
         draft = self._drafts.get(code)
         if draft is None:
             draft = self._drafts[code] = _SetDraft(
-                name=str(card_json.get("set_name") or code), released_at=released_at
+                name=str(card_json.get("set_name") or code),
+                set_type=str(set_type),
+                released_at=released_at,
             )
         # A later reissue under the same code must not move the set's release date.
         draft.released_at = min(draft.released_at, released_at)
@@ -119,6 +137,7 @@ class SetPoolCollector:
                 SetPool(
                     code=code,
                     name=draft.name,
+                    set_type=draft.set_type,
                     released_at=draft.released_at,
                     cards=tuple(
                         SetPoolCard(

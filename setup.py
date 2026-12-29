@@ -143,6 +143,9 @@ async def _init_db() -> None:
 
     print(f"✓ Imported {stats.total_inserted:,} cards in {stats.elapsed_time():.1f}s")
     print(f"  ({stats.cards_per_second():.0f} cards/second)")
+    if stats.set_data_failed:
+        print("⚠️  Warning: storing the booster sets failed; re-run the import to retry:")
+        print("  uv run python scripts/import_scryfall_data.py")
 
 
 def install_git_hooks() -> None:
