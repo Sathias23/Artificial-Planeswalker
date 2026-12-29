@@ -131,6 +131,8 @@ Examples:
                 f"{reconcile.deck_cards_merged:,} merged, "
                 f"{reconcile.games_updated:,} games update(s)"
             )
+        if stats.set_data_failed:
+            print("WARNING: storing the booster sets failed; re-run the import to retry")
         if stats.rejects:
             print(f"Rejected cards ({len(stats.rejects)}):")
             for reject in stats.rejects[:_MAX_REJECT_LINES]:

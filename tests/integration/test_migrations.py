@@ -7,9 +7,9 @@ schema from :func:`~src.data.database.init_database`, populated with one deck, t
 Every migration runs twice: the first run adds its column(s) and leaves every existing value
 alone, the second changes nothing at all (schema and rows identical).
 
-``migrate_add_owned_cards.py`` adds tables rather than columns, so it has its own test at the end:
-the two collection tables are dropped from the current schema, and the script must recreate them
-without touching the other tables, and keep a stored row on a re-run.
+``migrate_add_owned_cards.py`` and ``migrate_add_card_sets.py`` add tables rather than columns, so
+each has its own test at the end: its two tables are dropped from the current schema, and the
+script must recreate them without touching the other tables, and keep a stored row on a re-run.
 
 ``migrate_add_card_vec.py`` is deliberately absent: it is due for deletion (story 5.1).
 
@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 
+import scripts.migrate_add_card_sets as card_sets_migration
 import scripts.migrate_add_deck_card_commander as commander_migration
 import scripts.migrate_add_deck_strategy as strategy_migration
 import scripts.migrate_add_game_changer as game_changer_migration
@@ -301,3 +302,34 @@ async def test_the_owned_cards_migration_adds_the_collection_tables_and_a_rerun_
         assert conn.execute("SELECT oracle_id, quantity FROM owned_cards").fetchall() == [
             ("oracle-card-1", 3)
         ]
+
+
+async def test_the_card_sets_migration_adds_the_set_tables_and_a_rerun_keeps_them() -> None:
+    """A database last imported before the booster sets were kept gains both tables, empty."""
+    tables = ("card_sets", "set_cards")
+    path = await _build_current_database()
+    current = _table_sql(path)
+    with closing(sqlite3.connect(path)) as conn:
+        for table in tables:
+            conn.execute(f"DROP TABLE {table}")
+        conn.commit()
+    before = _snapshot(path)
+    assert not set(tables) & set(_table_sql(path))
+
+    await card_sets_migration.migrate()
+
+    migrated = _table_sql(path)
+    for table in tables:
+        assert migrated[table] == current[table], "the migration creates the model's own table"
+    assert _snapshot(path) == before, "the existing tables and rows are untouched"
+
+    row = ("aaa", "Set A", "expansion", "2025-01-10")
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("INSERT INTO card_sets VALUES (?, ?, ?, ?)", row)
+        conn.commit()
+
+    await card_sets_migration.migrate()
+
+    assert _table_sql(path) == migrated
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT * FROM card_sets").fetchall() == [row]

@@ -12,9 +12,12 @@ single-printing-per-identity bulk set (``oracle_cards``) the aggregation is a na
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.data.importers.parser import stream_cards
+
+if TYPE_CHECKING:
+    from src.data.importers.set_pools import SetPoolCollector
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +106,9 @@ def group_key(card_json: dict[str, Any]) -> str | None:
     return None
 
 
-def build_oracle_aggregates(file_path: Path) -> dict[str, OracleAggregate]:
+def build_oracle_aggregates(
+    file_path: Path, set_pools: "SetPoolCollector | None" = None
+) -> dict[str, OracleAggregate]:
     """Stream a Scryfall bulk file and aggregate printings per oracle identity (pass 1).
 
     For each group key (see :func:`group_key`) this unions the ``games`` of every printing
@@ -118,6 +123,8 @@ def build_oracle_aggregates(file_path: Path) -> dict[str, OracleAggregate]:
 
     Args:
         file_path: Path to the bulk JSON file (a top-level array of card objects).
+        set_pools: Optional collector handed every printing too, so which cards each set's
+            packs hold is gathered without streaming the file again.
 
     Returns:
         Mapping of group key to its :class:`OracleAggregate`.
@@ -126,6 +133,8 @@ def build_oracle_aggregates(file_path: Path) -> dict[str, OracleAggregate]:
     printings = 0
     for card_json in stream_cards(file_path):
         printings += 1
+        if set_pools is not None:
+            set_pools.add(card_json)
         key = group_key(card_json)
         if key is None:
             continue

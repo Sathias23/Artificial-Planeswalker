@@ -54,6 +54,7 @@ from typing import Literal
 
 from src.data.repositories import (
     CardRepository,
+    CardSetRepository,
     CollectionRepository,
     ComboSnapshotRepository,
     DeckRepository,
@@ -91,6 +92,8 @@ _REPO_WRITE_METHODS = frozenset(
         # CollectionRepository: the collection import's replace, and the DDL that precedes it.
         "replace_collection",
         "ensure_collection_tables",
+        # CardSetRepository: the card import's replace of the booster sets.
+        "replace_sets",
     }
 )
 
@@ -728,6 +731,9 @@ _REPO_READ_METHODS = frozenset(
         "get_collection_state",
         "get_owned_count",
         "get_owned_counts",
+        # CardSetRepository
+        "has_sets",
+        "get_set_tallies",
     }
 )
 
@@ -736,6 +742,7 @@ _PINNED_REPOSITORIES = (
     CardRepository,
     ComboSnapshotRepository,
     CollectionRepository,
+    CardSetRepository,
 )
 
 

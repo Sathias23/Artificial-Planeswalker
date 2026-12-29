@@ -133,6 +133,8 @@ from src.mcp_server.tools.initialize_database import (
 )
 from src.mcp_server.tools.semantic_search import SemanticSearchResult
 from src.mcp_server.tools.semantic_search import semantic_search_cards as _semantic_search_helper
+from src.mcp_server.tools.set_coverage import SetCoverageResult
+from src.mcp_server.tools.set_coverage import report_set_coverage as _report_set_coverage_helper
 from src.mcp_server.tools.view_deck import ViewDeckResult
 from src.mcp_server.tools.view_deck import view_deck as _view_deck_helper
 from src.search import ConnectionFactory, Embedder, get_embedder
@@ -321,6 +323,58 @@ def build_server(
             "import_collection",
             lambda session: _import_collection_helper(session, path),
             lambda message: CollectionImportResult(status="error", message=message),
+        )
+
+    @mcp.tool()
+    async def report_set_coverage(
+        format: str,
+        games: list[str] | None = None,
+        order: Literal["least_owned", "most_owned"] = "least_owned",
+        limit: int = 30,
+    ) -> SetCoverageResult:
+        """Report how much of each booster set in a format the operator already owns.
+
+        Use it to answer "which packs should I buy to get new cards?" (the default
+        order puts the least-owned set first) and "which sets do I have the most of?"
+        (``most_owned``). It compares the collection stored by ``import_collection``
+        with every released set sold in booster packs that belongs to the format, and
+        counts distinct cards playable in that format, basic lands left out.
+
+        A card is owned when the collection holds at least one copy in any printing,
+        so it counts in every set that holds it. The report shows the share of each set
+        owned, not how many packs were opened. Packs are mostly commons, so read
+        ``by_rarity`` when the user is after rares and mythics. It does not know when a
+        set rotates out of a format; ``released_at`` shows which are oldest. Cards from
+        another set that a pack can hold (bonus sheets such as Special Guests) are not
+        counted. A set with ``set_type`` "alchemy" lists only its Alchemy cards: its packs
+        take their commons from the set it follows, so say so when it ranks high.
+        Stateless: pass ``format`` and ``games`` every call.
+
+        Args:
+            format: The format whose sets to report (e.g. "standard", "historic").
+            games: Count only cards on these platforms (any of "paper", "arena",
+                "mtgo"), leaving out sets mostly not on them. Pass ["arena"] for an
+                MTG Arena player and ["paper"] for a paper one; omit for every platform.
+            order: ``least_owned`` (default) or ``most_owned`` first.
+            limit: Most sets to list (default 30, 1 to 100); ``total_sets`` counts all.
+
+        Returns:
+            A result whose ``status`` is ``ok`` (ranked ``sets``, each with ``cards``,
+            ``owned``, ``missing``, ``percent_owned`` and ``by_rarity``; plus
+            ``collection_imported_at``), ``empty`` (no such set in the format on those
+            platforms), ``invalid`` (``message`` names the bad argument),
+            ``database_not_initialized`` (run ``initialize_database``),
+            ``collection_not_imported`` (run ``import_collection``),
+            ``set_data_missing`` (the card data predates this report — run
+            ``initialize_database`` with ``update=true``), or ``error`` (the local card
+            database could not be read — see ``message``).
+        """
+        return await _in_session(
+            "report_set_coverage",
+            lambda session: _report_set_coverage_helper(
+                session, format, games=games, order=order, limit=limit
+            ),
+            lambda message: SetCoverageResult(status="error", message=message),
         )
 
     @mcp.tool()
@@ -1521,7 +1575,8 @@ def build_server(
         download; allow a few minutes) into this machine's local data directory and creates the
         schema. The import deduplicates to one row per card (oracle identity) and stores each
         card's ``games`` as the union across all printings, so Arena/MTGO availability is accurate
-        even when a card's newest printing is paper-only. Idempotent — if the cards are already
+        even when a card's newest printing is paper-only. It also stores which cards each booster
+        set's packs hold, for ``report_set_coverage``. Idempotent — if the cards are already
         present it returns ``already_initialized`` and downloads nothing.
 
         When a **new set releases**, run it again with ``update=true`` to refresh the database: it

@@ -25,6 +25,7 @@ from src.data.models.card import (  # noqa: F401
     NOCASE_PRINTED_NAME_INDEX,
     CardModel,
 )
+from src.data.models.card_set import CardSetModel, SetCardModel  # noqa: F401
 from src.data.models.collection import (  # noqa: F401
     CollectionMetaModel,
     OwnedCardModel,

@@ -22,9 +22,11 @@ from src.data.importers.aggregate import OracleAggregate, build_oracle_aggregate
 from src.data.importers.importer import ImportStatistics, ReconcileStatistics, import_cards
 from src.data.importers.parser import stream_cards
 from src.data.importers.scryfall_api import download_bulk_data, fetch_bulk_data_list
+from src.data.importers.set_pools import SetPoolCollector
 from src.data.importers.transformers import TransformReject, transform_scryfall_card
 from src.data.models.card import CardModel
 from src.data.models.deck_card import DeckCardModel
+from src.data.repositories.card_set import CardSetRepository
 from src.data.schemas.deck import MAX_CARD_QUANTITY
 
 logger = logging.getLogger(__name__)
@@ -37,6 +39,10 @@ DEFAULT_MAX_DOWNLOAD_BYTES = 4 * 1024**3
 
 #: Slack over the advertised size — the live file may have grown since the metadata call.
 DOWNLOAD_SIZE_SLACK_BYTES = 64 * 1024 * 1024
+
+
+#: The one bulk set that carries every printing, so the only one the booster sets can be read from.
+_EVERY_PRINTING_BULK_TYPE = "default_cards"
 
 
 class ScryfallImportError(Exception):
@@ -379,6 +385,33 @@ async def reconcile_oracle_identities(
     return stats
 
 
+async def store_set_pools(session: AsyncSession, collector: SetPoolCollector) -> bool:
+    """Replace the stored booster sets with the collected ones; never fails the import.
+
+    The cards are already committed when this runs, so a database failure is logged and answered
+    as ``False``: the old set data, if any, stays until the next import. A file that names no
+    booster set at all also leaves the old data alone.
+
+    Args:
+        session: AsyncSession for database operations.
+        collector: The collector pass 1 filled.
+
+    Returns:
+        ``False`` when the write failed.
+    """
+    pools = await asyncio.to_thread(collector.pools)
+    if not pools:
+        logger.info("The bulk file names no booster set; stored set data left as it was")
+        return True
+    try:
+        await CardSetRepository(session).replace_sets(pools)
+    except (IntegrityError, DatabaseError) as exc:
+        logger.warning("storing the booster sets failed; the card import still succeeded: %s", exc)
+        return False
+    logger.info("Stored %d booster sets", len(pools))
+    return True
+
+
 async def import_scryfall_bulk_data(
     session: AsyncSession,
     bulk_type: str = "oracle_cards",
@@ -397,6 +430,8 @@ async def import_scryfall_bulk_data(
        older import: repoint ``deck_cards`` to the canonical row, then delete the stale
        rows) and batch-update ``games`` on surviving rows whose value differs from the
        union; the outcome lands on ``ImportStatistics.reconcile``
+    6. Store which cards each booster set's packs hold, gathered in pass 1. Only
+       ``default_cards`` carries every printing, so other bulk types leave the stored sets alone
 
     The dedup/union runs uniformly for any ``bulk_type``; for ``oracle_cards`` (one
     printing per oracle id) it is a natural no-op. Importing ``default_cards`` yields
@@ -467,7 +502,10 @@ async def import_scryfall_bulk_data(
             # over the ~500 MB file, run off the event loop so a concurrent MCP call (or ping)
             # is answered while it works.
             logger.info("Stage 3/6: Aggregating printings per oracle identity (pass 1)...")
-            aggregates = await asyncio.to_thread(build_oracle_aggregates, downloaded_file)
+            set_pools = SetPoolCollector() if bulk_type == _EVERY_PRINTING_BULK_TYPE else None
+            aggregates = await asyncio.to_thread(
+                build_oracle_aggregates, downloaded_file, set_pools
+            )
 
             # Stage 4: Pass 2 — re-stream, keep canonical printings, union games
             logger.info("Stage 4/6: Transforming canonical printings (pass 2)...")
@@ -523,6 +561,9 @@ async def import_scryfall_bulk_data(
                     "so some pre-existing rows may keep stale data until the next update: %s",
                     exc,
                 )
+
+            if set_pools is not None:
+                stats.set_data_failed = not await store_set_pools(session, set_pools)
 
             if manage_marker:
                 await mark_import_finished(session)

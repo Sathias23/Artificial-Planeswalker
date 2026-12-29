@@ -25,7 +25,7 @@ your client supplies the model, the server supplies fast, accurate MTG data and 
 | **Deck management** | `create_deck`, `clone_deck` (independent copy of cards and metadata), `list_decks`, `load_deck`, `update_deck` (rename, set or clear strategy/tags), `delete_deck`, `add_card_to_deck`, `set_card_quantity` (set a card's copies; `0` removes it), `remove_card_from_deck`, `view_deck` *(deprecated — use the [companion app](#the-companion-app))*, `import_decklist` (bulk import of an Arena export or a plain card list) |
 | **Deck analysis** | `analyze_mana_curve`, `detect_synergies`, `validate_deck` |
 | **Deck power assessment** *(experimental)* | `assess_deck_power`, `compare_deck_power` |
-| **[Your collection](#your-collection)** | `import_collection` — stores the cards you own, with a count for each, from a CSV file; `lookup_card_by_name` with `include_owned` then reports how many copies of a card you own, and the three searches take `include_owned` (show the counts) and `owned_only` (keep to cards you own) |
+| **[Your collection](#your-collection)** | `import_collection` — stores the cards you own, with a count for each, from a CSV file; `lookup_card_by_name` with `include_owned` then reports how many copies of a card you own, and the three searches take `include_owned` (show the counts) and `owned_only` (keep to cards you own); `report_set_coverage` — ranks a format's booster sets by how much of each you own, so you can see which sets you own the least of |
 | **[Companion app](#the-companion-app)** | `companion_set_active_deck` — puts a saved deck on the companion's live browser view; `companion_show_suggestions` — puts a list of suggested cards on the same view, as cards rather than as text; `companion_show_swaps` — puts proposed card trades on the same view, out-card and in-card side by side with the reasoning; `companion_show_tier_list` — puts cards ranked into named S–D tiers on the same view, each tier a lettered chip with its cards beside it; `companion_show_groups` — puts titled card groups on the same view, each a heading with its rationale paragraph and its cards beneath it; `companion_status` — read-only: reports whether the companion is running, its URL, how many tabs are open, and the exact command that launches it. The others all report `app_not_running` when the companion isn't up, and the agent can then open it for you |
 | **First-run setup** | `initialize_database`, `build_search_index` |
 | **[Live Arena game state](#live-arena-game-state)** *(separate `arena-game-state` server)* | `read_game_state` — reads your latest MTG Arena game, or an earlier one with `games_back`, straight from the client's log, so the agent can review a game or explain a play without a screenshot |
@@ -87,6 +87,24 @@ two options:
 
 A search that sets neither answers exactly as before.
 
+**Which packs should I buy?** `report_set_coverage` takes a format (and, for an MTG Arena player,
+`games: ["arena"]`) and ranks its booster sets by the share of their cards you own, least-owned
+first, with the counts for each rarity. Pass `order: "most_owned"` for the sets you have the most
+of.
+
+- It counts different cards, not copies, and only cards playable in the format. Basic lands and
+  sets not sold in packs are left out, and so are cards a pack can hold from another set, such as
+  Special Guests.
+- A card you own counts in every set that holds it, whichever printing you have. So the report
+  shows how much of each set you own, not how many packs you have opened.
+- Packs are mostly commons. If you are after rares, compare the rare and mythic counts.
+- It doesn't know when a set leaves Standard, so check that before buying packs of an old one.
+- An Alchemy set (`set_type` is `alchemy`) lists only its Alchemy cards. Its packs also hold commons
+  from the set it follows.
+- If your card data was downloaded by version 0.10.1 or earlier, the tool asks you to run
+  `initialize_database` with `update=true` once, because older versions did not keep which cards
+  are in which sets.
+
 ## Requirements
 
 - **Python 3.12+**
@@ -129,7 +147,7 @@ The launch command is the same everywhere — only the config file differs.
 <details>
 <summary><b>Claude Code</b> (plugin — tools + skills, two commands)</summary>
 
-Install the plugin from this repo's built-in marketplace to get all 29 tools **and** the five
+Install the plugin from this repo's built-in marketplace to get all 30 tools **and** the five
 skills in any project — no clone required:
 
 ```
@@ -167,7 +185,7 @@ codex plugin marketplace add Sathias23/Artificial-Planeswalker
 ```
 
 Open the `/plugins` browser inside Codex and install **artificial-planeswalker** — that gives
-you the 29 tools *and* the five skills. If Codex also auto-surfaces this repo's
+you the 30 tools *and* the five skills. If Codex also auto-surfaces this repo's
 *Claude Code* marketplace, skip it — that variant's config only works inside Claude Code
 (see [openai/codex#19372](https://github.com/openai/codex/issues/19372)).
 
