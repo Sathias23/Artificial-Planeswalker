@@ -3,7 +3,7 @@ title: "A report ranks a format's sets by how much of each is owned"
 type: feature
 ticket: '16'
 created: '2026-12-29'
-status: review
+status: done
 baseline_revision: '9ef9a44'
 route: oneshot
 route_source: auto
