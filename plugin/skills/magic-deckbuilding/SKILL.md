@@ -141,14 +141,15 @@ through `search_cards` with `owned_only`, turning the description into `oracle_t
 **Which packs to buy.** When the user asks which packs or sets would give them the most new cards,
 or which sets they have the most of, call `mcp__artificial-planeswalker__report_set_coverage` with
 the `format` they play (ask if you don't know it) and `games: ["arena"]` for an MTG Arena player or
-`["paper"]` for a paper one.
-Show the ranked sets as a table (set, owned / cards, percent), least-owned first, and lead with the
-top two or three. Packs are mostly commons, so if they are after rares or mythics, compare those
-lines of `by_rarity` instead. List sets whose `set_type` is `alchemy` apart from the rest: only their
-Alchemy cards are counted, and their packs take commons from the set they follow. Say two things plainly: a card counts as owned in every set that
-holds it, so this is not a count of packs opened; and the tool does not know rotation dates, so
-when an old set (`released_at`) tops a rotating format such as Standard, tell the user to check
-when it rotates before buying.
+`["paper"]` for a paper one. Leave `order` out for new cards (least-owned first) and pass
+`order: "most_owned"` when they ask what they have the most of. Show the sets as a table (set,
+owned / cards, percent) in the order returned, and lead with the top two or three. List sets whose
+`set_type` is `alchemy` apart from the rest: only their Alchemy cards are counted, and their packs
+take commons from the set they follow. Packs are mostly commons, so if the user is after rares or
+mythics, compare those lines of `by_rarity` instead. Say two things plainly: a card counts as owned
+in every set that holds it, so this is not a count of packs opened; and the tool does not know
+rotation dates, so when an old set (`released_at`) is one to buy in a rotating format such as
+Standard, tell the user to check when it rotates first.
 
 ### Step 3 — Suggest (ranked swaps, each with a reason)
 
